@@ -47,6 +47,28 @@ def normalize(name: str) -> str:
     return " ".join(toks)
 
 
+def best_match(name: str, norm_candidates: dict[str, str], cutoff: float = 0.6) -> tuple[str | None, str]:
+    """Nom source -> nom canonique parmi `norm_candidates` ({forme normalisée: nom canonique}).
+
+    1. égalité après normalisation ; 2. inclusion de mots (« leeds » ⊂ « leeds united ») si un seul
+    candidat convient ; 3. difflib, restreint aux candidats partageant au moins un mot (évite
+    « leeds united » -> « man united » : « united » seul est écarté car trop commun)."""
+    nn = normalize(name)
+    if nn in norm_candidates:
+        return norm_candidates[nn], "normalized"
+    toks = set(nn.split())
+    sub = [v for k, v in norm_candidates.items() if k and (set(k.split()) <= toks or toks <= set(k.split()))]
+    if len(sub) == 1:
+        return sub[0], "tokens"
+    common = {"united", "city", "town", "real", "st", "ath", "inter", "sporting", "olympique", "stade"}
+    pool = [k for k in norm_candidates if (set(k.split()) & toks) - common]
+    m = difflib.get_close_matches(nn, pool, n=2, cutoff=cutoff)
+    if len(m) == 1 or (len(m) == 2 and difflib.SequenceMatcher(None, nn, m[0]).ratio()
+                       - difflib.SequenceMatcher(None, nn, m[1]).ratio() > 0.1):
+        return norm_candidates[m[0]], "fuzzy"
+    return None, ""
+
+
 @dataclass(frozen=True)
 class Alias:
     source: str
@@ -128,14 +150,7 @@ def propose_aliases(
         for n in us_names:
             if n in known:
                 continue
-            nn = normalize(n)
-            cand: str | None = norm_fd.get(nn)
-            method = "normalized"
-            if cand is None:
-                m = difflib.get_close_matches(nn, list(norm_fd), n=2, cutoff=cutoff)
-                if len(m) == 1 or (len(m) == 2 and difflib.SequenceMatcher(None, nn, m[0]).ratio()
-                                   - difflib.SequenceMatcher(None, nn, m[1]).ratio() > 0.1):
-                    cand, method = norm_fd[m[0]], "fuzzy"
+            cand, method = best_match(n, norm_fd, cutoff)
             if cand is not None:
                 known[n] = cand
                 norm_fd = {k: v for k, v in norm_fd.items() if v != cand}

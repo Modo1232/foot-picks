@@ -308,6 +308,11 @@ def test_walk_forward_probs_ignore_future_synthetic() -> None:
 
     from footpicks.models import predict_walk_forward
 
+    from tests.models_synthetic import assert_frames_identical
+
+    # graines fixes (données seed=4, perturbation seed=3, LightGBM seed=0) ; LightGBM déterministe
+    # (deterministic, force_col_wise, num_threads fixé) : l'échec ponctuel sous charge (objection 14
+    # de l'auditeur) venait du choix col/row-wise automatique de LightGBM, fondé sur une mesure de temps.
     m, _ = make_matches(leagues=("EPL", "L1"), seasons=("1516", "1617", "1718", "1819"), n_teams=12, seed=4)
     kw = {"build_features": make_features, "feature_groups": None}
     base = predict_walk_forward(m, ["1819"], PARAMS, **kw)
@@ -315,9 +320,10 @@ def test_walk_forward_probs_ignore_future_synthetic() -> None:
     for d0 in (dates[3], dates[len(dates) // 2]):
         alt = predict_walk_forward(_perturb_results(m, d0), ["1819"], PARAMS, **kw)
         ids = m.loc[(m["season"] == "1819") & (m["date"] <= d0), "match_id"]
-        pd.testing.assert_frame_equal(base.loc[ids], alt.loc[ids])
+        assert len(ids) > 0
+        assert_frames_identical(base.loc[ids], alt.loc[ids], f"probas des matchs <= {d0}")
         later = m.loc[m["date"] > dates[min(len(dates) - 1, dates.index(d0) + 3)], "match_id"]
-        assert not np.allclose(base.loc[later, "dc_p_h"], alt.loc[later, "dc_p_h"])
+        assert not np.allclose(base.loc[later, "dc_p_h"], alt.loc[later, "dc_p_h"]), "test insensible"
 
 
 def test_walk_forward_probs_ignore_future_real_db() -> None:

@@ -9,7 +9,12 @@ from pathlib import Path
 import pandas as pd
 
 from footpicks.config import path_of
-from footpicks.data.football_data import BASE_COLUMNS, EXTRA_COLUMNS, INT_COLUMNS, ODDS_CANONICAL
+from footpicks.data.football_data import (
+    BASE_COLUMNS,
+    EXTRA_COLUMNS,
+    INT_COLUMNS,
+    ODDS_CANONICAL,
+)
 
 log = logging.getLogger("footpicks.data.db")
 

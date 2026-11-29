@@ -1,0 +1,234 @@
+[
+ {
+  "id": "ev1",
+  "sport_key": "soccer_epl",
+  "commence_time": "2026-11-30T20:00:00Z",
+  "home_team": "Manchester United",
+  "away_team": "Leeds United",
+  "bookmakers": [
+   {
+    "key": "winamax_fr",
+    "title": "winamax_fr",
+    "last_update": "2026-11-30T09:00:00Z",
+    "markets": [
+     {
+      "key": "h2h",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Manchester United",
+        "price": 2.1
+       },
+       {
+        "name": "Draw",
+        "price": 3.4
+       },
+       {
+        "name": "Leeds United",
+        "price": 3.3
+       }
+      ]
+     },
+     {
+      "key": "totals",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Over",
+        "price": 1.85,
+        "point": 2.5
+       },
+       {
+        "name": "Under",
+        "price": 1.95,
+        "point": 2.5
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "betclic_fr",
+    "title": "betclic_fr",
+    "last_update": "2026-11-30T09:00:00Z",
+    "markets": [
+     {
+      "key": "h2h",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Manchester United",
+        "price": 2.05
+       },
+       {
+        "name": "Draw",
+        "price": 3.35
+       },
+       {
+        "name": "Leeds United",
+        "price": 3.4
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "pinnacle",
+    "title": "pinnacle",
+    "last_update": "2026-11-30T09:00:00Z",
+    "markets": [
+     {
+      "key": "h2h",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Manchester United",
+        "price": 2.15
+       },
+       {
+        "name": "Draw",
+        "price": 3.5
+       },
+       {
+        "name": "Leeds United",
+        "price": 3.45
+       }
+      ]
+     },
+     {
+      "key": "totals",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Over",
+        "price": 1.9,
+        "point": 2.5
+       },
+       {
+        "name": "Under",
+        "price": 2.0,
+        "point": 2.5
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "id": "ev2",
+  "sport_key": "soccer_epl",
+  "commence_time": "2026-12-01T19:30:00Z",
+  "home_team": "Brighton and Hove Albion",
+  "away_team": "Tottenham Hotspur",
+  "bookmakers": [
+   {
+    "key": "winamax_fr",
+    "title": "winamax_fr",
+    "last_update": "2026-11-30T09:00:00Z",
+    "markets": [
+     {
+      "key": "h2h",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Brighton and Hove Albion",
+        "price": 2.1
+       },
+       {
+        "name": "Draw",
+        "price": 3.4
+       },
+       {
+        "name": "Tottenham Hotspur",
+        "price": 3.3
+       }
+      ]
+     },
+     {
+      "key": "totals",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Over",
+        "price": 1.85,
+        "point": 2.5
+       },
+       {
+        "name": "Under",
+        "price": 1.95,
+        "point": 2.5
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "betclic_fr",
+    "title": "betclic_fr",
+    "last_update": "2026-11-30T09:00:00Z",
+    "markets": [
+     {
+      "key": "h2h",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Brighton and Hove Albion",
+        "price": 2.05
+       },
+       {
+        "name": "Draw",
+        "price": 3.35
+       },
+       {
+        "name": "Tottenham Hotspur",
+        "price": 3.4
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "pinnacle",
+    "title": "pinnacle",
+    "last_update": "2026-11-30T09:00:00Z",
+    "markets": [
+     {
+      "key": "h2h",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Brighton and Hove Albion",
+        "price": 2.15
+       },
+       {
+        "name": "Draw",
+        "price": 3.5
+       },
+       {
+        "name": "Tottenham Hotspur",
+        "price": 3.45
+       }
+      ]
+     },
+     {
+      "key": "totals",
+      "last_update": "2026-11-30T09:00:00Z",
+      "outcomes": [
+       {
+        "name": "Over",
+        "price": 1.9,
+        "point": 2.5
+       },
+       {
+        "name": "Under",
+        "price": 2.0,
+        "point": 2.5
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+]

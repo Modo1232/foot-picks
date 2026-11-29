@@ -57,3 +57,38 @@ Relancer le build quand le site revient (≤ 55 requêtes/exécution, 3 s d'éca
 ## Limites
 - Pas de cotes BTTS historiques ; pas de matchs de coupe (nationale/européenne) : fatigue non observable.
 - Cotes « d'ouverture » relevées vendredi/mardi, pas à la vraie ouverture. Pas de xG tant qu'Understat est en maintenance.
+
+## v2 (29/11/2026) : xG, API-Football, The Odds API
+- **Understat** : toujours en maintenance (page « come back soon », `Last-Modified` 03/11/2026, robots.txt compris),
+  sans contournement. xG à 0 % ; les alias `understat` restent `verified=0` (impossible de les confronter).
+- **API-Football** (`footpicks.data.api_football`, offre Free) : 100 req/jour et 10 req/min (6,5 s d'écart).
+  Saisons accessibles : **2022 à 2024 seulement** (réponse : « Free plans do not have access to this season, try
+  from 2022 to 2024 ») → 2223, 2324, 2425 ; **2526 et 2627 refusées** pour `league&season`. En revanche
+  `fixtures?date=`, `injuries?date=` et `fixtures/lineups?fixture=` fonctionnent sur la saison en cours. Le
+  paramètre `ids` (lots de 20) est refusé (« Free plans do not have access to the Ids parameter ») : 1 requête par compo.
+  Ids de ligues 39/61/140/78/135 confirmés par les réponses (non revérifiés via /leagues pour économiser le quota).
+- **Incident** : à la 34e requête du jour (21:29 UTC, sous le budget et la limite par minute), l'API a répondu
+  « Your account is suspended ». Tout appel est désormais bloqué par `data/raw/api_football/_SUSPENDED.json`
+  (à supprimer à la main après vérification du compte sur dashboard.api-football.com). L'en-tête
+  `x-ratelimit-requests-remaining` est en retard (99 affiché après 30 requêtes) : le compteur local fait foi.
+- Couverture des matchs historiques (1516-2526, 19 763) : 3 884 appariés à API-Football (**19,7 %**), compos **0 %**,
+  au moins une blessure ou suspension connue pour 3 077 matchs (**15,6 %**). Détail (appariés / blessures) :
+
+| saison | EPL | L1 | LIGA | BUN | SA |
+|---|---|---|---|---|---|
+| 2425 | 100 / 97,6 % | 100 / 96,7 % | 100 / 97,4 % | 100 / 97,1 % | 100 / 97,6 % |
+| 2324 | 100 / 100 % | 100 / 100 % | 100 / 100 % | 100 / 100 % | 100 / 0 % (pas récupéré) |
+| 2223 | 100 / 0 % | 0 | 0 | 0 | 0 |
+  Matchs de barrage absents de football-data (Metz, Elversberg, St-Étienne 2324, Düsseldorf) : non appariés, normal.
+  J/J+1 : 23 matchs (heure UTC), 205 lignes de blessures et suspensions, 4 compos. Tables `af_fixtures`, `af_lineups`,
+  `af_injuries`, `af_progress`, `api_usage` (conservées lors d'un rebuild).
+- Avec 90 req/jour, il reste 6 requêtes de listes (SA 2324, 2223), puis 5 256 compos (3 saisons) : ~60 jours, si le compte est rétabli.
+- **The Odds API** (`footpicks.data.odds_api`) : coût = marchés × régions ; `bookmakers` prime sur `regions`
+  (≤ 10 bookmakers = 1 région) ; 0 crédit si aucun événement. Config `winamax_fr,betclic_fr,pinnacle` × `h2h,totals`
+  = 2 crédits par championnat, soit 10 par relevé complet (45 relevés par mois avec un budget de 450). Relevé de test
+  EPL `regions=fr, h2h` : 1 crédit, **499 restants** ; bookmakers fr présents : winamax_fr, betclic_fr, unibet_fr,
+  pmu_fr, netbet_fr (pinnacle relève de la région eu). Table `odds_snapshots` horodatée en UTC ; 10/10 matchs appariés.
+- Appariement des noms (sources `api_football` et `odds_api`) : nouvelle étape d'inclusion de mots, avec difflib
+  restreint à un mot distinctif commun. Elle corrige « Leeds United » → « Man United ». 50 alias relus : `verified=1`.
+- Limites : compos historiques et saison en cours non couvertes en Free ; quota The Odds API mensuel,
+  approximé au mois civil (l'en-tête `x-requests-used` fait foi).

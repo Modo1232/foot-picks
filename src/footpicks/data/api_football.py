@@ -12,12 +12,13 @@ Garde-fous :
 
 Ordre de consommation de `--daily` :
 (a) matchs du jour et du lendemain (UTC) dans les 5 championnats, heure de coup d'envoi en UTC ;
-(b) compositions et blessures/suspensions de ces matchs (`fixtures?ids=` et `injuries?ids=`, 20 matchs par
-    requête ; les compositions ne sont publiées que ~20-40 min avant le coup d'envoi) ;
-(c) historique : de la saison la plus récente vers la plus ancienne, par championnat : liste des matchs
-    (`fixtures?league&season`), blessures de la saison (`injuries?league&season`), puis détails
-    (compositions) par lots de 20 matchs terminés ; reprise là où on s'est arrêté (table `af_progress`,
-    colonne `af_fixtures.details_fetched`).
+(b) blessures/suspensions de ces dates (`injuries?date=`, 1 requête par date) et compositions des matchs
+    qui commencent dans l'heure (`fixtures/lineups?fixture=`, 1 requête par match ; publiées ~20-40 min
+    avant le coup d'envoi). L'offre Free REFUSE le paramètre `ids` (lots de 20) ;
+(c) historique, de la saison la plus récente vers la plus ancienne (Free : 2022 à 2024 seulement) :
+    passe 1 = `fixtures?league&season` + `injuries?league&season` (2 requêtes par championnat/saison),
+    passe 2 = compositions match par match ; reprise via `af_progress` et `af_fixtures.details_fetched`.
+Arrêt immédiat et verrou `_SUSPENDED.json` si l'API répond « account suspended ».
 
 Les noms d'équipes sont appariés aux noms football-data (source `api_football` dans team_aliases.csv et
 la table `team_names`), puis les matchs aux `match_id` de la table `matches`.
@@ -43,8 +44,19 @@ import requests
 
 from footpicks.config import load_config, path_of
 from footpicks.data import usage
-from footpicks.data.leagues import ALL_SEASONS, CURRENT_SEASON, LEAGUES, season_from_year, season_start_year
-from footpicks.data.team_names import ALIASES_CSV, propose_aliases, read_aliases, write_aliases
+from footpicks.data.leagues import (
+    ALL_SEASONS,
+    CURRENT_SEASON,
+    LEAGUES,
+    season_from_year,
+    season_start_year,
+)
+from footpicks.data.team_names import (
+    ALIASES_CSV,
+    propose_aliases,
+    read_aliases,
+    write_aliases,
+)
 from footpicks.data.usage import BudgetExceeded
 from footpicks.secrets import MissingKeyError, get_key, mask
 
@@ -92,6 +104,11 @@ class PlanRestricted(ApiFootballError):
 
 class RateLimited(ApiFootballError):
     pass
+
+
+class AccountSuspended(ApiFootballError):
+    """`errors.access` « Your account is suspended » : plus AUCUN appel tant que le marqueur
+    `data/raw/api_football/_SUSPENDED.json` n'a pas été supprimé à la main (après vérification du compte)."""
 
 
 def league_ids() -> dict[str, int]:
@@ -145,6 +162,7 @@ class ApiFootballClient:
                                   else cfg.get("min_seconds_between_requests", 6.5))
         self.clock = clock or usage.utc_now
         self.key = key if key is not None else get_key(KEY_NAME, required=False)
+        self.aliases_csv = ALIASES_CSV
         self.n_network = 0
         self._last = 0.0
         self.con = usage.connect(self.db_path)
@@ -165,7 +183,7 @@ class ApiFootballClient:
         row = usage.day_row(self.con, PROVIDER, usage.utc_day(self.clock()))
         if row["header_remaining"] is not None:
             left = min(left, int(row["header_remaining"]) - self.keep)
-        elif row["header_limit"] is not None:
+        if row["header_limit"] is not None:  # l'en-tête « remaining » peut être en retard : compteur local
             left = min(left, int(row["header_limit"]) - self.used_today() - self.keep)
         return max(left, 0)
 
@@ -220,6 +238,10 @@ class ApiFootballClient:
             raise MissingKeyError(
                 f"Clé {KEY_NAME} absente : aucune requête API-Football envoyée. Ajoutez `{KEY_NAME}=...` "
                 "dans .env (dans le cloud claude.ai/code : `proxy-injected`, le proxy injecte la vraie clé).")
+        marker = self.cache_dir / "_SUSPENDED.json"
+        if marker.exists():
+            raise AccountSuspended(f"compte API-Football signalé suspendu ({marker.read_text(encoding='utf-8')}) ; "
+                                   f"aucun appel envoyé. Vérifier le compte puis supprimer {marker}.")
         free = endpoint in FREE_ENDPOINTS
         if not free:
             self.check_budget()
@@ -243,13 +265,19 @@ class ApiFootballClient:
         env = {"fetched_at": self.clock().isoformat(timespec="seconds"), "endpoint": endpoint,
                "params": params, "error": _errors(payload), "payload": payload}
         self._write_cache(path, env)
-        return self._raise_or_payload(env)
+        try:
+            return self._raise_or_payload(env)
+        except AccountSuspended as exc:
+            self._write_cache(marker, {"fetched_at": env["fetched_at"], "error": str(exc)})
+            raise
 
     @staticmethod
     def _raise_or_payload(env: dict) -> dict:
         err = env.get("error")
         if err:
             msg = "; ".join(f"{k}: {v}" for k, v in err.items())
+            if "access" in err or "suspended" in msg.lower():
+                raise AccountSuspended(msg)
             if "plan" in err:
                 raise PlanRestricted(msg)
             if "rateLimit" in err or "requests" in err:
@@ -404,7 +432,7 @@ def _fd_matches(con: sqlite3.Connection, league: str, season: str) -> pd.DataFra
                                      "fthg", "ftag"])
 
 
-def match_fixtures(client: ApiFootballClient, league: str, season: str, aliases_csv: Path = ALIASES_CSV,
+def match_fixtures(client: ApiFootballClient, league: str, season: str, aliases_csv: Path | None = None,
                    source: str = PROVIDER) -> dict:
     """Apparie noms d'équipes et matchs API-Football d'un championnat/saison aux données football-data.
 
@@ -412,6 +440,7 @@ def match_fixtures(client: ApiFootballClient, league: str, season: str, aliases_
     Si la saison n'est pas dans `matches` (ex. base absente), on se rabat sur la saison précédente pour les noms.
     """
     con = client.con
+    aliases_csv = aliases_csv or client.aliases_csv
     af = pd.read_sql_query("SELECT * FROM af_fixtures WHERE league = ? AND season = ?", con,
                            params=(league, season))
     if af.empty:
@@ -482,48 +511,62 @@ def fetch_day(client: ApiFootballClient, day: str, ttl: float = 3 * 3600) -> pd.
     return df
 
 
-def fetch_details(client: ApiFootballClient, fixture_ids: list[int], ttl: float | None = None) -> int:
-    """(b)/(c) Compositions par lots de 20 matchs via `fixtures?ids=` (renvoie aussi événements et stats)."""
+def fetch_lineups(client: ApiFootballClient, fixture_ids: list[int], ttl: float | None = None) -> int:
+    """(b)/(c) Compositions, 1 requête par match (`fixtures/lineups?fixture=`) : l'offre Free refuse
+    le paramètre `ids` (lots de 20)."""
     n = 0
-    for i in range(0, len(fixture_ids), IDS_PER_CALL):
-        batch = fixture_ids[i:i + IDS_PER_CALL]
-        payload = client.get("fixtures", {"ids": "-".join(str(x) for x in batch)}, ttl)
-        for it in payload.get("response") or []:
-            fid = _int((it.get("fixture") or {}).get("id"))
-            store_lineups(client, fid, parse_lineups(fid, it.get("lineups")))
-            n += 1
+    for fid in fixture_ids:
+        payload = client.get("fixtures/lineups", {"fixture": int(fid)}, ttl)
+        store_lineups(client, int(fid), parse_lineups(int(fid), payload.get("response")))
+        n += 1
     return n
 
 
-def fetch_injuries_for(client: ApiFootballClient, fixture_ids: list[int], ttl: float | None = 3 * 3600) -> int:
-    n = 0
-    for i in range(0, len(fixture_ids), IDS_PER_CALL):
-        batch = fixture_ids[i:i + IDS_PER_CALL]
-        items = client.get_all_pages("injuries", {"ids": "-".join(str(x) for x in batch)}, ttl)
-        n += store_injuries(client, parse_injuries(items), fixture_ids=batch)
-    return n
+def fetch_injuries_day(client: ApiFootballClient, day: str, ttl: float | None = 3 * 3600) -> int:
+    """(b) Blessures et suspensions d'une date, toutes ligues (1 requête), filtrées sur les 5 championnats."""
+    rows = [r for r in parse_injuries(client.get_all_pages("injuries", {"date": day}, ttl)) if r["league"]]
+    fids = {r["fixture_id"] for r in rows} | {
+        x[0] for x in client.con.execute("SELECT fixture_id FROM af_fixtures WHERE substr(kickoff_utc, 1, 10) = ?",
+                                         (day,))}
+    return store_injuries(client, rows, fixture_ids=sorted(f for f in fids if f is not None))
 
 
-def fetch_season(client: ApiFootballClient, league: str, season: str) -> None:
-    """(c) Historique d'un championnat/saison, avec reprise."""
+def _season_restriction(client: ApiFootballClient, season: str, exc: PlanRestricted) -> None:
+    """Refus « this season » : marque la saison, et toutes celles hors de la plage annoncée, sans autre appel."""
+    rng = allowed_season_range(str(exc))
+    for ss in ALL_SEASONS:
+        y = season_start_year(ss)
+        if ss == season or (rng and not (rng[0] <= y <= rng[1])):
+            for lg in LEAGUES:
+                set_progress(client, lg, ss, "fixtures", f"forbidden: {exc}")
+
+
+def fetch_season_lists(client: ApiFootballClient, league: str, season: str) -> None:
+    """(c, passe 1) Liste des matchs et blessures/suspensions d'un championnat/saison (2 requêtes), avec reprise."""
     lid, year = league_ids()[league], season_start_year(season)
     ttl = 24 * 3600 if season == CURRENT_SEASON else None
     if get_progress(client, league, season, "fixtures") != "done" or season == CURRENT_SEASON:
         items = client.get_all_pages("fixtures", {"league": lid, "season": year}, ttl)
         store_fixtures(client, parse_fixtures(items))
         set_progress(client, league, season, "fixtures", "done", f"{len(items)} matchs")
-        res = match_fixtures(client, league, season)
-        log.info("%s %s : %d matchs API-Football, %d appariés à `matches`", league, season, res["fixtures"],
-                 res["matched"])
-    if get_progress(client, league, season, "injuries") != "done":
-        items = client.get_all_pages("injuries", {"league": lid, "season": year}, ttl)
+    res = match_fixtures(client, league, season)
+    log.info("%s %s : %d matchs API-Football, %d appariés à `matches`", league, season, res["fixtures"],
+             res["matched"])
+    if get_progress(client, league, season, "injuries") not in ("done",) and not str(
+            get_progress(client, league, season, "injuries")).startswith("forbidden"):
+        try:
+            items = client.get_all_pages("injuries", {"league": lid, "season": year}, ttl)
+        except PlanRestricted as exc:
+            set_progress(client, league, season, "injuries", f"forbidden: {exc}")
+            return
         n = store_injuries(client, parse_injuries(items), league=league, season=season)
         set_progress(client, league, season, "injuries", "done", f"{n} lignes")
-    todo = [r[0] for r in client.con.execute(
-        "SELECT fixture_id FROM af_fixtures WHERE league=? AND season=? AND details_fetched=0 AND status IN "
-        f"({', '.join('?' * len(FINISHED))}) ORDER BY kickoff_utc DESC", (league, season, *sorted(FINISHED)))]
-    if todo:
-        fetch_details(client, todo)
+
+
+def pending_lineups(client: ApiFootballClient, season: str) -> list[int]:
+    return [r[0] for r in client.con.execute(
+        "SELECT fixture_id FROM af_fixtures WHERE season=? AND details_fetched=0 AND status IN "
+        f"({', '.join('?' * len(FINISHED))}) ORDER BY kickoff_utc DESC", (season, *sorted(FINISHED)))]
 
 
 def history_order() -> list[str]:
@@ -555,39 +598,52 @@ def run_daily(client: ApiFootballClient, history: bool = True) -> dict:
             for (lg, ss), _g in upcoming.groupby(["league", "season"]):
                 match_fixtures(client, lg, ss)
         report["steps"].append("a")
-        # (b) blessures/suspensions, puis compositions des matchs proches du coup d'envoi ou terminés
-        if not upcoming.empty:
-            ids = [int(x) for x in upcoming["fixture_id"]]
+        # (b) blessures/suspensions (1 requête par date), puis compositions des matchs qui viennent de
+        #     commencer ou commencent dans l'heure (publiées ~20-40 min avant le coup d'envoi)
+        for d in days:
             try:
-                fetch_injuries_for(client, ids)
-                ko = pd.to_datetime(upcoming["kickoff_utc"], utc=True)
-                near = upcoming[(ko <= now + timedelta(hours=1)) | upcoming["status"].isin(FINISHED)]
-                if len(near):
-                    fetch_details(client, [int(x) for x in near["fixture_id"]], ttl=1800)
+                fetch_injuries_day(client, d)
             except PlanRestricted as exc:
-                report["refused"].append(f"(b): {exc}")
+                report["refused"].append(f"injuries?date={d}: {exc}")
+        if not upcoming.empty:
+            ko = pd.to_datetime(upcoming["kickoff_utc"], utc=True)
+            near = upcoming[(ko <= now + timedelta(hours=1)) & (ko >= now - timedelta(hours=3))]
+            try:
+                fetch_lineups(client, [int(x) for x in near["fixture_id"]], ttl=1800)
+            except PlanRestricted as exc:
+                report["refused"].append(f"fixtures/lineups: {exc}")
         report["steps"].append("b")
-        # (c) historique progressif, de la saison la plus récente vers la plus ancienne
+        # (c) historique progressif, de la saison la plus récente vers la plus ancienne :
+        #     passe 1 = listes de matchs + blessures (2 requêtes par championnat/saison),
+        #     passe 2 = compositions match par match.
         if history:
             for season in history_order():
-                if not season_allowed(client, season):
-                    continue
                 for league in LEAGUES:
-                    try:
-                        fetch_season(client, league, season)
-                    except PlanRestricted as exc:
-                        for lg in LEAGUES:  # même refus pour tous les championnats : on ne réessaie pas
-                            set_progress(client, lg, season, "fixtures", f"forbidden: {exc}")
-                        log.warning("saison %s non couverte par l'offre : %s", season, exc)
-                        report["refused"].append(f"saison {season}: {exc}")
+                    if not season_allowed(client, season):
                         break
-            report["steps"].append("c")
+                    try:
+                        fetch_season_lists(client, league, season)
+                    except PlanRestricted as exc:
+                        if "season" in str(exc):
+                            _season_restriction(client, season, exc)
+                            log.warning("saison %s non couverte par l'offre : %s", season, exc)
+                            report["refused"].append(f"saison {season}: {exc}")
+                        else:
+                            raise
+            report["steps"].append("c1")
+            for season in history_order():
+                if season_allowed(client, season):
+                    fetch_lineups(client, pending_lineups(client, season))
+            report["steps"].append("c2")
     except BudgetExceeded as exc:
         log.warning("%s", exc)
         report["stopped"] = str(exc)
     except RateLimited as exc:
         log.warning("limite de débit : %s", exc)
         report["stopped"] = str(exc)
+    except ApiFootballError as exc:  # refus d'offre, compte suspendu, HTTP… : arrêt propre
+        log.error("arrêt : %s", exc)
+        report["stopped"] = f"{type(exc).__name__} : {exc}"
     report["end_used"] = client.used_today()
     report["network"] = client.n_network
     report["remaining_header"] = client.remaining_header()

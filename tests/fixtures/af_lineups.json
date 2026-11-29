@@ -1,0 +1,65 @@
+{
+ "get": "fixtures/lineups",
+ "errors": [],
+ "results": 2,
+ "paging": {
+  "current": 1,
+  "total": 1
+ },
+ "response": [
+  {
+   "team": {
+    "id": 110,
+    "name": "Manchester United"
+   },
+   "formation": "4-2-3-1",
+   "coach": {
+    "name": "E. ten Hag"
+   },
+   "startXI": [
+    {
+     "player": {
+      "id": 1,
+      "name": "A. Onana",
+      "number": 24,
+      "pos": "G",
+      "grid": "1:1"
+     }
+    }
+   ],
+   "substitutes": [
+    {
+     "player": {
+      "id": 2,
+      "name": "A. Bayindir",
+      "number": 1,
+      "pos": "G",
+      "grid": null
+     }
+    }
+   ]
+  },
+  {
+   "team": {
+    "id": 111,
+    "name": "Fulham"
+   },
+   "formation": "4-4-2",
+   "coach": {
+    "name": "M. Silva"
+   },
+   "startXI": [
+    {
+     "player": {
+      "id": 3,
+      "name": "B. Leno",
+      "number": 17,
+      "pos": "G",
+      "grid": "1:1"
+     }
+    }
+   ],
+   "substitutes": []
+  }
+ ]
+}

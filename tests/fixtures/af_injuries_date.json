@@ -1,0 +1,51 @@
+{
+ "get": "injuries",
+ "errors": [],
+ "results": 2,
+ "paging": {
+  "current": 1,
+  "total": 1
+ },
+ "response": [
+  {
+   "player": {
+    "id": 5,
+    "name": "L. Shaw",
+    "type": "Missing Fixture",
+    "reason": "Calf Injury"
+   },
+   "team": {
+    "id": 110,
+    "name": "Manchester United"
+   },
+   "fixture": {
+    "id": 1,
+    "date": "2026-11-30T20:00:00+00:00"
+   },
+   "league": {
+    "id": 39,
+    "season": 2026
+   }
+  },
+  {
+   "player": {
+    "id": 6,
+    "name": "X",
+    "type": "Missing Fixture",
+    "reason": "Red Card"
+   },
+   "team": {
+    "id": 30,
+    "name": "Other A"
+   },
+   "fixture": {
+    "id": 3,
+    "date": "2026-11-30T12:00:00+00:00"
+   },
+   "league": {
+    "id": 999,
+    "season": 2026
+   }
+  }
+ ]
+}

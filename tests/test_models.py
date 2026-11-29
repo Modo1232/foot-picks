@@ -16,7 +16,7 @@ from tests.models_synthetic import make_features, make_matches
 
 PARAMS = {
     "dc": {"refit_every_days": 7, "xi": 0.002, "w_xg": 0.0, "l2": 1.0, "new_team_offset": 0.0, "max_history_days": 1100, "min_train_matches": 100},
-    "gbm": {"per_league": False, "first_season": "1617", "feature_groups": "all", "config": {"max_rounds": 200}},
+    "gbm": {"per_league": False, "first_season": "1617", "feature_groups": "all", "config": {"max_rounds": 200, "seed": 0, "num_threads": 2}},
     "blend": {"per_league": False, "C": 1.0, "sources": ["dc_", "gbm_", "pin_"]},
 }
 SEASONS = ("1516", "1617", "1718", "1819")

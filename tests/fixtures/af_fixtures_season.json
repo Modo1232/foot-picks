@@ -1,0 +1,65 @@
+{
+ "get": "fixtures",
+ "errors": [],
+ "results": 2,
+ "paging": {
+  "current": 1,
+  "total": 1
+ },
+ "response": [
+  {
+   "fixture": {
+    "id": 11,
+    "date": "2024-08-16T19:00:00+00:00",
+    "status": {
+     "short": "FT"
+    }
+   },
+   "league": {
+    "id": 39,
+    "season": 2024
+   },
+   "teams": {
+    "home": {
+     "id": 110,
+     "name": "Manchester United"
+    },
+    "away": {
+     "id": 111,
+     "name": "Fulham"
+    }
+   },
+   "goals": {
+    "home": 1,
+    "away": 0
+   }
+  },
+  {
+   "fixture": {
+    "id": 12,
+    "date": "2024-08-17T11:30:00+00:00",
+    "status": {
+     "short": "FT"
+    }
+   },
+   "league": {
+    "id": 39,
+    "season": 2024
+   },
+   "teams": {
+    "home": {
+     "id": 120,
+     "name": "Ipswich Town"
+    },
+    "away": {
+     "id": 121,
+     "name": "Liverpool"
+    }
+   },
+   "goals": {
+    "home": 0,
+    "away": 2
+   }
+  }
+ ]
+}

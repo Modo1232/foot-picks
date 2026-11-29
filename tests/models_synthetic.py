@@ -87,3 +87,20 @@ def make_features(matches: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
 
 
 FEATURE_GROUPS_SYNTH: dict[str, list[str]] = {"bruit": ["noise_a", "noise_b"], "marche": ["mkt_logit"]}
+
+
+def assert_frames_identical(a: pd.DataFrame, b: pd.DataFrame, label: str = "") -> None:
+    """Égalité stricte (bit à bit, NaN == NaN) ; en cas d'échec, affiche l'écart max et les colonnes."""
+    assert a.index.equals(b.index), f"{label} : index différents"
+    assert list(a.columns) == list(b.columns), f"{label} : colonnes différentes"
+    x, y = a.to_numpy(dtype=float), b.to_numpy(dtype=float)
+    same = (x == y) | (np.isnan(x) & np.isnan(y))
+    if not same.all():
+        with np.errstate(invalid="ignore"):
+            diff = np.nanmax(np.where(same, 0.0, np.abs(x - y)))
+        cols = [a.columns[j] for j in np.where(~same.all(axis=0))[0]]
+        rows = [a.index[i] for i in np.where(~same.all(axis=1))[0]]
+        raise AssertionError(
+            f"{label} : {int((~same).sum())} valeurs différentes sur {same.size}, écart max = {diff:.3e} "
+            f"(NaN d'un seul côté compté comme écart) ; colonnes {cols[:8]} ; lignes {rows[:5]}"
+        )

@@ -33,7 +33,14 @@ import requests
 from footpicks.config import load_config, path_of
 from footpicks.data import usage
 from footpicks.data.leagues import CURRENT_SEASON, LEAGUES
-from footpicks.data.team_names import ALIASES_CSV, Alias, normalize, read_aliases, write_aliases
+from footpicks.data.team_names import (
+    ALIASES_CSV,
+    Alias,
+    best_match,
+    normalize,
+    read_aliases,
+    write_aliases,
+)
 from footpicks.data.usage import BudgetExceeded
 from footpicks.secrets import get_key, mask
 
@@ -105,6 +112,7 @@ class OddsApiClient:
             self.con.execute(ddl)
         self.con.commit()
         self.credits_spent = 0
+        self.aliases_csv = ALIASES_CSV
 
     @property
     def has_key(self) -> bool:
@@ -205,8 +213,6 @@ def resolve_names(names: Iterable[str], league: str, candidates: list[str], alia
     Les nouveaux alias sont ajoutés à team_aliases.csv avec `verified=0`. Les alias d'API-Football du même
     championnat servent aussi (les deux sources utilisent souvent les mêmes intitulés longs).
     """
-    import difflib
-
     frozen = read_aliases(aliases_csv)
     by_src = {(a.league, a.source_name): a.canonical for a in frozen if a.source == source}
     other = {(a.league, a.source_name): a.canonical for a in frozen if a.source in ("api_football", "understat")}
@@ -222,12 +228,7 @@ def resolve_names(names: Iterable[str], league: str, candidates: list[str], alia
         if cand is None and (league, n) in other:
             cand, method = other[(league, n)], "other_source"
         if cand is None:
-            cand, method = norm.get(normalize(n)), "normalized"
-        if cand is None:
-            m = difflib.get_close_matches(normalize(n), list(norm), n=2, cutoff=cutoff)
-            if len(m) == 1 or (len(m) == 2 and difflib.SequenceMatcher(None, normalize(n), m[0]).ratio()
-                               - difflib.SequenceMatcher(None, normalize(n), m[1]).ratio() > 0.1):
-                cand, method = norm[m[0]], "fuzzy"
+            cand, method = best_match(n, norm, cutoff)
         if cand is None or (candidates and cand not in candidates):
             unresolved.append(n)
             continue
@@ -320,7 +321,8 @@ def snapshot(client: OddsApiClient, leagues: Iterable[str] | None = None, dry_ru
             continue
         snap = client.clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         names_in = {ev.get("home_team") for ev in events} | {ev.get("away_team") for ev in events}
-        names, unresolved = resolve_names([n for n in names_in if n], lg, canonical_names(client.con, lg))
+        names, unresolved = resolve_names([n for n in names_in if n], lg, canonical_names(client.con, lg),
+                                          aliases_csv=client.aliases_csv)
         if unresolved:
             rep["unresolved"][lg] = unresolved
         n = store_snapshots(client.con, parse_odds(events, lg, snap, names))

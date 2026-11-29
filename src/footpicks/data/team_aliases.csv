@@ -1,19 +1,54 @@
 source,league,source_name,canonical,method,verified
-api_football,BUN,1899 Hoffenheim,Hoffenheim,normalized,0
-api_football,BUN,Bayer Leverkusen,Leverkusen,fuzzy,0
-api_football,BUN,Borussia Dortmund,Dortmund,normalized,0
-api_football,BUN,FC Augsburg,Augsburg,normalized,0
-api_football,BUN,SC Freiburg,Freiburg,normalized,0
-api_football,EPL,Hull City,Hull,fuzzy,0
-api_football,EPL,Manchester City,Man City,normalized,0
-api_football,EPL,Manchester United,Man United,normalized,0
-api_football,EPL,Nottingham Forest,Nott'm Forest,normalized,0
-api_football,EPL,Sheffield Utd,Sheffield United,normalized,0
-api_football,LIGA,Celta Vigo,Celta,fuzzy,0
-api_football,LIGA,Espanyol,Espanol,fuzzy,0
-api_football,LIGA,Real Sociedad,Sociedad,fuzzy,0
-api_football,SA,AC Milan,Milan,normalized,0
-api_football,SA,AS Roma,Roma,normalized,0
+api_football,BUN,1. FC Heidenheim,Heidenheim,normalized,1
+api_football,BUN,1. FC Köln,FC Koln,normalized,1
+api_football,BUN,1899 Hoffenheim,Hoffenheim,normalized,1
+api_football,BUN,Bayer Leverkusen,Leverkusen,fuzzy,1
+api_football,BUN,Bayern München,Bayern Munich,fuzzy,1
+api_football,BUN,Borussia Dortmund,Dortmund,normalized,1
+api_football,BUN,Borussia Monchengladbach,M'gladbach,normalized,1
+api_football,BUN,Borussia Mönchengladbach,M'gladbach,normalized,1
+api_football,BUN,Eintracht Frankfurt,Ein Frankfurt,fuzzy,1
+api_football,BUN,FC Augsburg,Augsburg,normalized,1
+api_football,BUN,FC Heidenheim,Heidenheim,normalized,1
+api_football,BUN,FC St. Pauli,St Pauli,normalized,1
+api_football,BUN,FSV Mainz 05,Mainz,normalized,1
+api_football,BUN,SC Freiburg,Freiburg,normalized,1
+api_football,BUN,SV Darmstadt 98,Darmstadt,normalized,1
+api_football,BUN,VfB Stuttgart,Stuttgart,normalized,1
+api_football,BUN,VfL Bochum,Bochum,normalized,1
+api_football,BUN,VfL Wolfsburg,Wolfsburg,normalized,1
+api_football,BUN,Vfl Bochum,Bochum,normalized,1
+api_football,EPL,Hull City,Hull,fuzzy,1
+api_football,EPL,Manchester City,Man City,normalized,1
+api_football,EPL,Manchester United,Man United,normalized,1
+api_football,EPL,Nottingham Forest,Nott'm Forest,normalized,1
+api_football,EPL,Sheffield Utd,Sheffield United,normalized,1
+api_football,L1,Clermont Foot,Clermont,tokens,1
+api_football,L1,Paris Saint Germain,Paris SG,fuzzy,1
+api_football,L1,Saint Etienne,St Etienne,normalized,1
+api_football,L1,Stade Brestois 29,Brest,fixtures,1
+api_football,LIGA,Athletic Club,Ath Bilbao,fixtures,1
+api_football,LIGA,Atletico Madrid,Ath Madrid,normalized,1
+api_football,LIGA,Celta Vigo,Celta,fuzzy,1
+api_football,LIGA,Deportivo La Coruna,La Coruna,tokens,1
+api_football,LIGA,Espanyol,Espanol,fuzzy,1
+api_football,LIGA,Granada CF,Granada,normalized,1
+api_football,LIGA,Rayo Vallecano,Vallecano,tokens,1
+api_football,LIGA,Real Betis,Betis,tokens,1
+api_football,LIGA,Real Sociedad,Sociedad,fuzzy,1
+api_football,SA,AC Milan,Milan,normalized,1
+api_football,SA,AS Roma,Roma,normalized,1
+api_football,SA,Hellas Verona,Verona,tokens,1
+odds_api,EPL,Brighton and Hove Albion,Brighton,tokens,1
+odds_api,EPL,Coventry City,Coventry,fuzzy,1
+odds_api,EPL,Hull City,Hull,other_source,1
+odds_api,EPL,Ipswich Town,Ipswich,fuzzy,1
+odds_api,EPL,Leeds United,Leeds,tokens,1
+odds_api,EPL,Manchester City,Man City,other_source,1
+odds_api,EPL,Manchester United,Man United,other_source,1
+odds_api,EPL,Newcastle United,Newcastle,other_source,1
+odds_api,EPL,Nottingham Forest,Nott'm Forest,other_source,1
+odds_api,EPL,Tottenham Hotspur,Tottenham,fuzzy,1
 understat,BUN,Arminia Bielefeld,Bielefeld,manual,0
 understat,BUN,Bayer Leverkusen,Leverkusen,manual,0
 understat,BUN,Borussia Dortmund,Dortmund,manual,0
