@@ -30,3 +30,7 @@ def test_no_secret_in_tracked_files():
 
 def test_env_is_gitignored():
     assert ".env" in (ROOT / ".gitignore").read_text().splitlines()
+
+
+def test_ignores_code_assignments():
+    assert cs.scan_text("KEYS = {\nAPI_KEY = get_key('X')\n") == []

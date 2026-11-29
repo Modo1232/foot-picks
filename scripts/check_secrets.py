@@ -18,6 +18,7 @@ ASSIGN = re.compile(
     r"""^\s*(?:export\s+)?([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*)[ \t]*[=:][ \t]*["']?([^\s"'#]+)""",
     re.MULTILINE,
 )
+TOKEN = re.compile(r"^[A-Za-z0-9_\-\.]{8,}$")
 PLACEHOLDERS = {"", "xxx", "changeme", "your_key_here", "<your-key>", "${{", "none", "null"}
 SKIP_SUFFIXES = {".png", ".jpg", ".pkl", ".sqlite", ".ipynb_checkpoints"}
 
@@ -37,6 +38,8 @@ def scan_text(text: str) -> list[tuple[str, str]]:
     for name, value in ASSIGN.findall(text):
         v = value.strip()
         if v.lower() in PLACEHOLDERS or v.startswith(("${", "$", "os.environ", "<")):
+            continue
+        if not TOKEN.match(v):  # du code (KEYS = {...}, f(...)) plutôt qu'une valeur de clé
             continue
         hits.append((name, v))
     return hits
