@@ -118,7 +118,7 @@ def test_data_integrity() -> None:
     assert ((d >= pd.to_datetime(y0.astype(str) + "-07-01")) & (d <= pd.to_datetime((y0 + 1).astype(str) + "-08-31"))).all()
 
 
-@pytest.mark.xfail(strict=True, reason="OBJECTION : le mélange n'a pas de repli marché 1X2 quand Pinnacle manque (2526 dès mi-janv.)")
+# Objection MAJEUR 2 corrigée (repli moyenne du marché en 1X2) : test désormais normal.
 def test_blend_market_input_has_1x2_fallback(matches: pd.DataFrame) -> None:
     from footpicks.models.pipeline import build_dataset, load_params
 

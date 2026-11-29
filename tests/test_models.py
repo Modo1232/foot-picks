@@ -147,3 +147,21 @@ def test_holdout_filter() -> None:
 def test_market_probs_without_margin(synth: pd.DataFrame) -> None:
     p = market_probs(synth.set_index("match_id"))
     np.testing.assert_allclose(p[["p_h", "p_d", "p_a"]].sum(axis=1), 1, atol=1e-9)
+
+
+def test_market_fallback_to_average_when_pinnacle_missing(synth: pd.DataFrame) -> None:
+    """Pinnacle absent (cas 2526 après mi-janvier) : repli sur la moyenne sans marge, 1X2 et O/U."""
+    m = synth.copy()
+    for k in ("h", "d", "a"):
+        m[f"avg_{k}"] = m[f"ps_{k}"] * 0.97
+    m["avg_o25"], m["avg_u25"] = 1.9, 1.95
+    m["p_o25"], m["p_u25"] = np.nan, np.nan
+    late = pd.to_datetime(m["date"]) >= pd.Timestamp(sorted(m.loc[m["season"] == "1819", "date"])[100])
+    m.loc[late, ["ps_h", "ps_d", "ps_a"]] = np.nan
+    p = market_probs(m.set_index("match_id"), fallback_avg=True)
+    assert p[["p_h", "p_o25"]].notna().all().all()
+    assert p["src_avg_1x2"].sum() == late.sum() and p["src_avg_ou"].eq(1).all()
+    np.testing.assert_allclose(p[["p_h", "p_d", "p_a"]].sum(axis=1), 1, atol=1e-9)
+    assert market_probs(m.set_index("match_id"))["p_h"].isna().sum() == late.sum()  # évaluation : pas de repli
+    out = predict_walk_forward(m, ["1819"], PARAMS, build_features=make_features, feature_groups=None)
+    assert out["blend_p_h"].notna().all() and out["blend_p_o25"].notna().all()

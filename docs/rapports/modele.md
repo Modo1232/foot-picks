@@ -1,7 +1,7 @@
 # Rapport MODÈLE — foot-picks (outil d'aide à la décision, ne place aucun pari)
 
 Données : 1516-2425 (18 011 matchs) ; **2526 jamais chargée** (filtrée + assertion dans `tuning.load_dev_matches`).
-Réglage 1617-2122, validation 2223-2425 (5 330 matchs). Réglage : `python -m footpicks.models.tuning all` ; figé : `models/params.yaml`.
+Réglage 1617-2122, validation 2223-2425 (5 330 matchs). Réglage : `python -m footpicks.models.tuning all` ; figé : `params.yaml`.
 
 ## Modèles
 - **Dixon-Coles** (`dixon_coles.py`) : un modèle par championnat (avantage domicile propre au championnat), attaque/défense,
@@ -11,8 +11,11 @@ Réglage 1617-2122, validation 2223-2425 (5 330 matchs). Réglage : `python -m f
   Saison S : entraîné sur ≤ S-2 (arrêt précoce sur les 15 % finaux), calibré (Platt) sur S-1, prédit S.
   1re saison prédite 1718 (entraînée sur 1516, calibrée sur 1617). Hyperparamètres fixes modestes (15 feuilles, lr 0,03).
 - **Mélange** (`blend.py`) : régression logistique (multinomiale 1X2, binaire O/U et BTTS) sur les logits DC, GBM et Pinnacle
-  ouverture sans marge ; ajustée sur toutes les saisons < S (dès 1819). Entrée marché O/U : Pinnacle, sinon moyenne
-  du marché sans marge (pas de cote O/U Pinnacle avant 1920). BTTS : DC + GBM (pas de cote).
+  ouverture sans marge ; ajustée sur toutes les saisons < S (dès 1819). Entrée marché 1X2 et O/U : Pinnacle, sinon moyenne
+  du marché sans marge, match par match (O/U Pinnacle absent avant 1920 ; Pinnacle absent de 2526 dès mi-janvier). Même
+  règle que les features `mkt_` du GBM (qui portent déjà l'indicateur `mkt_fallback_avg`) ; pas d'indicateur dans le mélange
+  (jamais observé en 1X2 à l'entraînement). Test auditeur (2425, Pinnacle retiré après le 15/01) : mélange 1X2 0,9615
+  (0,9634 sur les 851 matchs touchés) contre moyenne du marché 0,9640 (0,9643) ; avant correctif 0,9700. BTTS : DC + GBM.
 - Point d'entrée BACKTEST : `footpicks.models.predict_walk_forward(matches, seasons, config)` → colonnes `dc_/gbm_/blend_` ×
   `p_h p_d p_a p_o25 p_u25 p_btts_y p_btts_n`, indexé par `match_id` (~17 s pour 3 saisons).
 
@@ -24,7 +27,6 @@ Réglage 1617-2122, validation 2223-2425 (5 330 matchs). Réglage : `python -m f
 | — | w_xg ∈ {0 ; 0,25 ; 0,5 ; 0,75 ; 1} | **non testé** : xG absents de la base (Understat hors service) → w_xg = 0 |
 
 l2 = 10 meilleur en O/U et BTTS (0,6791/0,6866) mais pas en 1X2 (critère). Les features xG sont toutes NaN : ce n'est **pas** la preuve que l'xG n'apporte rien, seulement qu'il n'a pas pu être testé.
-
 ## Commun vs par championnat (validation, log loss)
 | Variante | GBM 1X2 / O/U / BTTS | Mélange 1X2 / O/U / BTTS |
 |---|---|---|
@@ -48,7 +50,6 @@ GBM +3,2 ± 1,4, DC +19,7 ± 2,1 ; O/U : mélange −0,1 ± 0,3. Par rapport à 
 que parce qu'il l'utilise en entrée ; son avantage (≈ 0,001 en 1X2, < 2 erreurs types, nul en O/U) n'est pas robuste.
 Pinnacle clôture reste meilleur que tous nos modèles.** Aucune valeur durable attendue contre Pinnacle ;
 seul intérêt possible : face à des bookmakers plus marginés (BACKTEST).
-
 ## Par championnat (validation, log loss 1X2 / O/U)
 | Champ. | DC | GBM | Mélange | Pin. ouv. | Pin. clô. |
 |---|---|---|---|---|---|
@@ -72,8 +73,7 @@ seul intérêt possible : face à des bookmakers plus marginés (BACKTEST).
 
 **Retenus** : groupe `mkt` + probas/λ Dixon-Coles en entrée du GBM. **Rejetés** (gain dans le bruit, voire négatif) :
 ha, form, rest, ctx, promo, lg — l'information qu'ils portent est déjà dans DC et dans les cotes. xG : non testé.
-
 ## Tests (tests/test_models.py)
 DC retrouve des paramètres connus ; probas sommant à 1 ; modifier les matchs de date ≥ d ne change aucune prédiction du jour d
 (DC seul et chaîne complète) ; calibration sur une saison strictement entre entraînement et prédiction, refus de prédire
-des matchs de calibration ; filtre 2526.
+des matchs de calibration ; repli sur la moyenne quand Pinnacle manque ; filtre 2526.

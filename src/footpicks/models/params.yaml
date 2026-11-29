@@ -1,5 +1,6 @@
 # Paramètres FIGÉS des modèles foot-picks (choisis sur réglage 1617-2122 / validation 2223-2425).
 # Ne plus modifier : utilisés tels quels par predict_walk_forward (agent BACKTEST, saison 2526).
+# Entrée marché du mélange : Pinnacle ouverture sans marge, repli match par match sur la moyenne (1X2 et O/U).
 # Variante retenue : gbm_commun__blend_commun ; groupes de features écartés : ['ha', 'form', 'rest', 'ctx', 'promo', 'lg']
 dc:
   refit_every_days: 7

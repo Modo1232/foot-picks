@@ -28,7 +28,7 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
     "fthg", "ftag", "ftr", "hthg", "htag", "won", "result", "profit", "clv", "close", "psc_", "pc_", "b365c_", "avgc_",
 )
 
-ODDS_SOURCES = ("fr_sim", "b365", "fr_avg_fallback")
+ODDS_SOURCES = ("fr_sim", "b365", "fr_avg")
 MODEL_PREFIXES = ("blend_", "dc_", "gbm_")
 
 
@@ -46,31 +46,28 @@ def _sel_probs_1x2_ou(p1x2: np.ndarray, pou: np.ndarray) -> np.ndarray:
 
 
 def reference_probs(m: pd.DataFrame, source: str) -> tuple[np.ndarray, np.ndarray]:
-    """Probas de référence sans marge pour la cote simulée + drapeau « repli moyenne » par sélection.
+    """Probas de référence sans marge pour la cote simulée + drapeau « référence hors Pinnacle ».
 
     fr_sim : Pinnacle ouverture seul (sinon NaN = non pariable).
-    fr_avg_fallback : Pinnacle ouverture, sinon moyenne du marché (avg_*) sans marge (holdout 2526).
+    fr_avg : moyenne du marché (avg_*) sans marge pour TOUS les matchs (variante holdout 2526
+    pré-enregistrée par le chef de projet).
     """
-    p1 = _devig_cols(m, ["ps_h", "ps_d", "ps_a"])
-    pou = _devig_cols(m, ["p_o25", "p_u25"])
-    fb = np.zeros((len(m), len(SELECTIONS)), dtype=bool)
-    if source == "fr_avg_fallback":
-        a1 = _devig_cols(m, ["avg_h", "avg_d", "avg_a"])
-        aou = _devig_cols(m, ["avg_o25", "avg_u25"])
-        miss1 = np.isnan(p1).any(axis=1)
-        missou = np.isnan(pou).any(axis=1)
-        p1 = np.where(miss1[:, None], a1, p1)
-        pou = np.where(missou[:, None], aou, pou)
-        fb[:, :6] = miss1[:, None]
-        fb[:, 6:] = missou[:, None]
-    elif source != "fr_sim":
+    if source == "fr_sim":
+        p1 = _devig_cols(m, ["ps_h", "ps_d", "ps_a"])
+        pou = _devig_cols(m, ["p_o25", "p_u25"])
+        fb = np.zeros((len(m), len(SELECTIONS)), dtype=bool)
+    elif source == "fr_avg":
+        p1 = _devig_cols(m, ["avg_h", "avg_d", "avg_a"])
+        pou = _devig_cols(m, ["avg_o25", "avg_u25"])
+        fb = np.ones((len(m), len(SELECTIONS)), dtype=bool)
+    else:
         raise ValueError(source)
     return _sel_probs_1x2_ou(p1, pou), fb
 
 
 def offered_odds(m: pd.DataFrame, source: str, fr_margin: float) -> tuple[np.ndarray, np.ndarray]:
     """Cotes proposées au moment de l'ouverture, (n, 8), NaN si indisponible, + drapeau de repli."""
-    if source in ("fr_sim", "fr_avg_fallback"):
+    if source in ("fr_sim", "fr_avg"):
         p, fb = reference_probs(m, source)
         with np.errstate(divide="ignore", invalid="ignore"):
             return 1.0 / (p * (1.0 + fr_margin)), fb

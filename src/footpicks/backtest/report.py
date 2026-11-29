@@ -21,7 +21,7 @@ log = logging.getLogger("footpicks.backtest.report")
 
 PRINCIPAL = "blend_|fr_sim|regles"
 MODEL_FR = {"blend_": "Mélange", "dc_": "Dixon-Coles", "gbm_": "GBM"}
-SOURCE_FR = {"fr_sim": "FR simulée (Pinnacle ouv. + 6,5 %)", "b365": "Bet365 réelle (ouverture)", "fr_avg_fallback": "FR simulée, repli moyenne marché"}
+SOURCE_FR = {"fr_sim": "FR simulée (Pinnacle ouv. + 6,5 %)", "b365": "Bet365 réelle (ouverture)", "fr_avg": "FR simulée sur moyenne marché (avg_*)"}
 STAKE_FR = {"regles": "règles complètes", "plat": "à plat 1 €"}
 THEMES = {
     "light": {"fg": "#1f2328", "muted": "#59636e", "grid": "#d0d7de", "c": ["#0969da", "#cf222e", "#1a7f37", "#8250df", "#bc4c00", "#57606a"]},
@@ -210,8 +210,6 @@ def detail_table(m: dict) -> str:
         ("CLV moyenne / part CLV > 0", f"{pct(m['clv_mean'], 2)} / {pct(m['clv_pos'], 0, False)} (repli clôture moyenne : {m['clv_fallback']} paris)"),
         ("Matchs pariables / candidats edge > 0", f"{m.get('n_bettable_matches', '—')} / {m.get('n_candidates_pos', '—')}"),
     ]
-    if "n_bets_ref_fallback" in m:
-        rows.append(("Paris dont la cote vient du repli moyenne", str(m["n_bets_ref_fallback"])))
     return table(pd.DataFrame(rows, columns=["métrique", "valeur"]))
 
 
@@ -251,7 +249,7 @@ def journal_html(res: dict, name: str) -> str:
 # --------------------------------------------------------------------------- verdict
 def verdict(val: dict | None, hold: dict | None) -> tuple[str, list[str]]:
     lines = []
-    for res, lab in ((val, "Validation 2223-2425"), (hold, "Holdout 2526 (lancé une fois)")):
+    for res, lab in ((hold, "Holdout 2526 (résultat principal, lancé une fois)"), (val, "Validation 2223-2425 (optimiste : a servi aux choix)")):
         if res is None:
             lines.append(f"{lab} : non lancé.")
             continue
@@ -265,15 +263,17 @@ def verdict(val: dict | None, hold: dict | None) -> tuple[str, list[str]]:
             f"CLV moyenne {pct(m['clv_mean'], 2)}, bankroll 100 € → {num(m['final_bankroll'])} €. "
             f"Variantes significatives après Holm : {nsig}/{res['n_variants']}."
         )
-    pv = val["variants"][PRINCIPAL]["metrics"] if val else None
+    ref = hold if hold else val
+    pv = ref["variants"][PRINCIPAL]["metrics"] if ref else None
+    where = "le holdout 2526 (résultat principal)" if hold else "la validation (optimiste ; holdout pas encore lancé)"
     edge = bool(pv and pv["n"] and pv["ci_lo"] > 0 and pv["clv_mean"] > 0)
     if edge:
-        head = "Signal positif en backtest (variante principale), à confirmer EN DIRECT avant toute autre décision."
+        head = f"Signal positif sur {where}, à confirmer EN DIRECT avant toute autre décision."
     else:
-        head = "Aucune preuve d'un avantage."
+        head = f"Aucune preuve d'un avantage sur {where}."
         if pv and pv["n"]:
             if pv["roi"] < 0:
-                head += " La variante principale perd de l'argent en validation."
+                head += " La variante principale perd de l'argent."
             if pv["clv_mean"] < 0:
                 head += " Sa CLV moyenne est négative : les cotes prises sont moins bonnes que la clôture équitable."
     return head, lines
@@ -328,11 +328,31 @@ def phase_section(res: dict, title: str, intro: str) -> str:
            breakdown_html(flat["by_league"], "league", "championnat"), breakdown_html(flat["by_market"], "market", "marché"),
            f"<h3>Toutes les variantes ({res['n_variants']} pré-enregistrées, p-valeurs corrigées par Holm)</h3>", variants_table(res)]
     if res["phase"] == "holdout":
-        fb = {k: v for k, v in res["variants"].items() if v["source"] == "fr_avg_fallback"}
-        out.append("<h3>Variante holdout « repli moyenne » (rapportée séparément)</h3><p>Quand Pinnacle ouverture manque (après mi-janvier 2026), "
-                   "la cote FR simulée est calculée à partir de la moyenne du marché (avg_*) sans marge.</p>")
+        fb = {k: v for k, v in res["variants"].items() if v["source"] == "fr_avg"}
+        out.append("<h3>Variante holdout « repli moyenne » (pré-enregistrée, rapportée séparément)</h3><p>Pinnacle disparaît de football-data "
+                   "mi-janvier 2026. Cette variante calcule la cote FR simulée à partir de la moyenne du marché (avg_*) sans marge, pour TOUS les matchs de 2526.</p>")
         out.append(table(pd.DataFrame([metrics_row(k, v) for k, v in fb.items()]), "small"))
-        out.append(detail_table(res["variants"]["blend_|fr_avg_fallback|regles"]["metrics"]))
+        out.append(detail_table(res["variants"]["blend_|fr_avg|regles"]["metrics"]))
+        out.append(periods_html(res))
+    return "\n".join(out)
+
+
+def periods_html(res: dict) -> str:
+    """Holdout découpé : août-déc 2025 (Pinnacle présent) / janv-mai 2026 (Pinnacle absent)."""
+    out = ["<h3>Holdout par période</h3><p class='muted'>Métriques recalculées sur les paris de chaque période "
+           "(pour les règles complètes, la bankroll reste celle du chemin complet de la saison).</p>"]
+    for lab, per in res.get("periods", {}).items():
+        out.append(f"<h3>{esc(lab)} — {per['n_matches']} matchs, Pinnacle ouverture 1X2 : {per['pinnacle_open_1x2']}</h3>")
+        pm = per.get("prob_metrics")
+        if pm is not None and len(pm):
+            out.append(prob_table_html({"prob_metrics": pm}))
+        rows = []
+        for k, m in per["variants"].items():
+            rows.append({"variante": ("★ " if k == PRINCIPAL else "") + vlabel(k), "props": m["n"], "ROI": pct(m["roi"]),
+                         "IC95 ROI": f"[{pct(m['ci_lo'])} ; {pct(m['ci_hi'])}]", "p (ROI>0)": num(m["p_value"], 3),
+                         "réussite": pct(m["hit"], 1, False), "cote moy.": num(m["mean_odds"]), "CLV moy.": pct(m["clv_mean"], 2),
+                         "CLV>0": pct(m["clv_pos"], 0, False), "CLV repli avgc": m["clv_fallback"]})
+        out.append(table(pd.DataFrame(rows), "small"))
     return "\n".join(out)
 
 
@@ -341,10 +361,11 @@ LIMITS = """<ul class="lim">
 <li><b>Pas de blessures, suspensions ni compositions</b> ; pas de matchs de coupe (fatigue non observée).</li>
 <li><b>Cotes FR simulées</b> : 1/(p Pinnacle sans marge × 1,065), marge supposée identique sur toutes les issues et tous les marchés. Les vrais bookmakers FR margent plus les outsiders et ont leurs propres erreurs de prix : le résultat réel peut être meilleur ou pire. Double chance : cotes dérivées, aucune cote réelle.</li>
 <li><b>Structure du test</b> : le mélange utilise Pinnacle ouverture en entrée et la cote simulée est Pinnacle ouverture + 6,5 % : un edge exige que le modèle s'écarte de plus de 6,5 % de Pinnacle, ce qui arrive surtout sur des outsiders où il est le moins fiable.</li>
-<li><b>Pinnacle manquant en 2526</b> : 898 matchs sur 1 752 ; la variante principale ne peut pas parier sur le reste de la saison ; la variante « repli moyenne » est rapportée à part. La CLV se replie alors sur la clôture moyenne (avgc), moins bonne référence (signalé).</li>
+<li><b>Pinnacle manquant en 2526</b> : 898 matchs sur 1 752 ; la variante principale ne peut pas parier après mi-janvier 2026 ; la variante « repli moyenne » (avg_* sans marge sur toute la saison) et le découpage août-déc / janv-mai sont rapportés à part. La CLV se replie alors sur la clôture moyenne (avgc), moins bonne référence (signalé).</li>
 <li><b>Combinés</b> : proba = produit des probas (indépendance supposée entre deux matchs différents) ; règle « simple + combiné » : seule la même sélection est interdite, une autre issue du même match reste possible (règle prise à la lettre).</li>
 <li><b>Horaire des cotes</b> : les cotes « d'ouverture » de football-data sont relevées vendredi après-midi / mardi, à une heure approximative ; les vraies cotes disponibles à ce moment chez un bookmaker FR peuvent différer. Les modèles walk-forward utilisent les matchs de date strictement antérieure : pour un match du dimanche, le samedi est connu du modèle alors que la proposition serait faite le vendredi (léger optimisme).</li>
-<li><b>Journée</b> = date calendaire : décisions et règlements par date ; la bankroll d'un dimanche intègre les résultats du samedi.</li>
+<li><b>Journée</b> = date calendaire : décisions et règlements par date (l'heure de coup d'envoi n'est jamais utilisée : forcée à 15:00 de 1516 à 1819) ; la bankroll d'un dimanche intègre les résultats du samedi.</li>
+<li><b>Biais de sélection</b> : la validation 2223-2425 a servi à choisir la variante de modèle et l'ablation ; elle est donc optimiste. Le résultat principal est le holdout 2526.</li>
 <li><b>Bootstrap</b> par journée (dates rééchantillonnées) : ignore la dépendance de chemin du Kelly (mises dépendant de la bankroll) ; p-valeur = part des tirages où ROI ≤ 0. Les variantes sont fortement corrélées entre elles ; Holm est conservateur.</li>
 <li><b>Échantillon</b> : quelques centaines de propositions au mieux ; un ROI de ±10 % reste compatible avec le hasard. Un backtest, même positif, ne suffit jamais : seule une phase de suivi EN DIRECT (≥ 150 propositions, CLV moyenne &gt; +1 %, borne basse IC95 ROI &gt; 0) peut ouvrir la question de l'argent réel.</li>
 </ul>"""
@@ -377,14 +398,16 @@ def build_report(out_dir: Path, report_path: Path, config: dict[str, Any]) -> Pa
         "parmi {aucune, 1 simple, 2 simples, 1 combiné, 1 simple + 1 combiné}. STOP définitif si bankroll ≤ 50 €.</li>"
         "<li>CLV = log(cote prise / cote équitable de clôture Pinnacle sans marge), repli clôture moyenne si absente.</li>"
         "<li>Variantes pré-enregistrées : modèle {mélange, Dixon-Coles, GBM} × cotes {FR simulée, Bet365 réelle} × mises {règles, à plat} = 12 (+ 6 « repli moyenne » en holdout). "
-        "Variante principale pré-désignée : mélange + FR simulée + règles complètes.</li></ul>",
+        "Variante principale pré-désignée : mélange + FR simulée + règles complètes ; résultat principal = holdout 2526.</li></ul>",
     ]
     if val:
-        parts.append(phase_section(val, "Validation 2223-2425 (résultat principal)", "Saisons de validation ; aucun paramètre n'a été réglé sur ces résultats."))
     if hold:
-        parts.append(phase_section(hold, "Holdout 2526 (lancé une seule fois)", "Saison gardée de côté, lancée une seule fois après écriture et test du code ; voir <code>docs/rapports/holdout_run.log</code>."))
+        parts.append(phase_section(hold, "Holdout 2526 (résultat principal, lancé une seule fois)", "Saison gardée de côté, lancée une seule fois après écriture et test du code, paramètres figés ; voir <code>docs/rapports/holdout_run.log</code>."))
     else:
-        parts.append("<h2>Holdout 2526</h2><p>Pas encore lancé.</p>")
+        parts.append("<h2>Holdout 2526 (résultat principal)</h2><p><b>Pas encore lancé</b> : en attente du feu vert du chef de projet (repli de l'entrée marché 1X2 du modèle à figer avant l'ouverture de 2526).</p>")
+    if val:
+        parts.append(phase_section(val, "Validation 2223-2425 — OPTIMISTE (données ayant servi aux choix)",
+                                   "Ces saisons ont servi à choisir la variante de modèle et les groupes de features (ablation) : les résultats sont biaisés en faveur du modèle et ne permettent pas de conclure à un avantage. Aucun paramètre du backtest (seuils, marge, mises) n'a été réglé dessus."))
     parts.append("<h2>Limites</h2>" + LIMITS)
     parts.append(f"<p class='muted'>Généré le {esc(pd.Timestamp.now().strftime('%d/%m/%Y %H:%M'))} par <code>python -m footpicks.backtest.run</code>.</p></main></body></html>")
     report_path = Path(report_path)

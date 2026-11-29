@@ -81,12 +81,13 @@ def devig(odds: Sequence[np.ndarray] | np.ndarray, method: str = "proportional")
         return inv / inv.sum(axis=1, keepdims=True)
 
 
-def market_probs(df: pd.DataFrame, closing: bool = False, ou_fallback_avg: bool = False) -> pd.DataFrame:
+def market_probs(df: pd.DataFrame, closing: bool = False, fallback_avg: bool = False) -> pd.DataFrame:
     """Probas Pinnacle sans marge (ouverture par défaut, clôture si closing) : p_h p_d p_a p_o25 p_u25.
 
-    ou_fallback_avg : si la cote O/U Pinnacle manque (avant 1920), utilise la moyenne du marché
-    (avg_o25/avg_u25, ou avgc_* en clôture) sans marge. Pour les ENTRÉES de modèle uniquement ;
-    l'évaluation « Pinnacle » se fait sans ce repli.
+    fallback_avg : ligne par ligne, si la cote Pinnacle manque (1X2 : ps_* ; O/U : p_o25/p_u25,
+    absentes avant 1920), utilise la moyenne du marché (avg_* ; avgc_* en clôture) sans marge, et
+    met `src_avg_1x2` / `src_avg_ou` à 1. Même règle que les features mkt_ (footpicks.features.market).
+    Pour les ENTRÉES de modèle uniquement ; l'évaluation « Pinnacle » se fait sans ce repli.
     """
     if closing:
         c1, cou = ["psc_h", "psc_d", "psc_a"], ["pc_o25", "pc_u25"]
@@ -103,12 +104,16 @@ def market_probs(df: pd.DataFrame, closing: bool = False, ou_fallback_avg: bool 
         out["p_o25"], out["p_u25"] = p[:, 0], p[:, 1]
     else:
         out["p_o25"] = out["p_u25"] = np.nan
-    fb = ["avgc_o25", "avgc_u25"] if closing else ["avg_o25", "avg_u25"]
-    if ou_fallback_avg and all(c in df.columns for c in fb):
-        miss = out["p_o25"].isna().to_numpy()
-        if miss.any():
-            p = devig(df.loc[miss, fb].to_numpy(dtype=float))
-            out.loc[miss, "p_o25"], out.loc[miss, "p_u25"] = p[:, 0], p[:, 1]
+    if fallback_avg:
+        pre = "avgc_" if closing else "avg_"
+        for keys, flag in ((["p_h", "p_d", "p_a"], "src_avg_1x2"), (["p_o25", "p_u25"], "src_avg_ou")):
+            fb = [pre + k[2:] for k in keys]
+            miss = out[keys[0]].isna().to_numpy()
+            out[flag] = 0.0
+            if miss.any() and all(c in df.columns for c in fb):
+                p = devig(df.loc[miss, fb].to_numpy(dtype=float))
+                out.loc[miss, keys] = p
+                out.loc[miss, flag] = np.where(np.isnan(p[:, 0]), 0.0, 1.0)
     out["p_btts_y"] = out["p_btts_n"] = np.nan
     return out
 

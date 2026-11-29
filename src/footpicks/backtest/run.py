@@ -35,7 +35,7 @@ RANDOM_BETTOR_ROI = -0.061  # ≈ 1/1.065 − 1 : parieur aléatoire face à 6,5
 
 def variant_list(phase: str) -> list[tuple[str, str, str]]:
     """Variantes PRÉ-ENREGISTRÉES : modèle × source de cotes × mises (+ repli moyenne en holdout)."""
-    sources = ["fr_sim", "b365"] + (["fr_avg_fallback"] if phase == "holdout" else [])
+    sources = ["fr_sim", "b365"] + (["fr_avg"] if phase == "holdout" else [])
     return [(m, s, k) for s in sources for m in engine.MODEL_PREFIXES for k in STAKINGS]
 
 
@@ -96,9 +96,6 @@ def run_phase(
         met = metrics.bet_metrics(bets, equity, init, n_boot=n_boot)
         met["n_bettable_matches"] = int(cands["match_id"].nunique())
         met["n_candidates_pos"] = int(((cands["p_model"] * cands["odds"] - 1) > float(config["picks"]["min_edge"])).sum())
-        if "ref_fallback" in cands and len(bets):
-            fbk = set(cands.loc[cands["ref_fallback"], "match_id"])
-            met["n_bets_ref_fallback"] = int(bets["label"].map(lambda s: any(x.split(":")[0] in fbk for x in s.split(" + "))).sum())
         res["variants"][name] = {
             "model": model, "source": source, "staking": staking, "metrics": met, "bets": bets, "equity": equity,
             "journal": journal if name == PRINCIPAL or staking == "regles" else None,
@@ -106,11 +103,44 @@ def run_phase(
             "by_kind": metrics.breakdown(bets, "kind"), "monthly": metrics.monthly(bets),
         }
         log.info("%s %s : %d paris, ROI %s", phase, name, met["n"], f"{met['roi']:.3f}" if met["n"] else "—")
+    if phase == "holdout":
+        res["periods"] = period_metrics(m, probs, res["variants"], init, n_boot)
     adj = metrics.holm({k: v["metrics"]["p_value"] for k, v in res["variants"].items()})
     for k, v in res["variants"].items():
         v["metrics"]["p_holm"] = adj[k]
     res["n_variants"] = len(res["variants"])
     return res
+
+
+HOLDOUT_PERIODS = (("août-déc 2025 (Pinnacle présent)", None, "2026-01-01"), ("janv-mai 2026 (Pinnacle absent)", "2026-01-01", None))
+
+
+def period_metrics(m: pd.DataFrame, probs: pd.DataFrame, variants: dict[str, Any], init: float, n_boot: int) -> dict[str, Any]:
+    """Holdout découpé en deux périodes (consigne chef de projet) : métriques de probas et de
+    paris recalculées sur les paris de chaque période (la bankroll reste celle du chemin complet)."""
+    out: dict[str, Any] = {}
+    for label, lo, hi in HOLDOUT_PERIODS:
+        d = m["date"].astype(str)
+        sel = pd.Series(True, index=m.index)
+        if lo:
+            sel &= d >= lo
+        if hi:
+            sel &= d < hi
+        mm = m[sel]
+        per: dict[str, Any] = {"n_matches": int(len(mm)), "pinnacle_open_1x2": int(mm[["ps_h", "ps_d", "ps_a"]].notna().all(axis=1).sum()), "variants": {}}
+        per["prob_metrics"] = metrics.prob_metrics(mm, probs.reindex(mm["match_id"]), engine.MODEL_PREFIXES) if len(mm) else pd.DataFrame()
+        for k, v in variants.items():
+            b, eq = v["bets"], v["equity"]
+            if len(b):
+                bd = b["date"].astype(str)
+                b = b[((bd >= lo) if lo else True) & ((bd < hi) if hi else True)]
+            if eq is not None and len(eq):
+                ed = eq["date"].astype(str)
+                eq = eq[((ed >= lo) if lo else True) & ((ed < hi) if hi else True)]
+            start = float(eq["bankroll"].iloc[0] - (b[b["date"] == eq["date"].iloc[0]]["profit"].sum() if len(b) else 0)) if eq is not None and len(eq) else init
+            per["variants"][k] = metrics.bet_metrics(b, eq if eq is not None else pd.DataFrame(), start, n_boot=n_boot)
+        out[label] = per
+    return out
 
 
 def _now() -> str:
@@ -123,7 +153,8 @@ def _pct(x: float, d: int = 1) -> str:
 
 def summary_text(res: dict[str, Any]) -> str:
     """Résumé texte (< 30 lignes) d'une phase."""
-    L = [f"=== foot-picks BACKTEST — phase {res['phase']} ({'/'.join(res['seasons'])}, {res['n_matches']} matchs) — aucun pari placé ==="]
+    tag = " [OPTIMISTE : données ayant servi aux choix]" if res["phase"] == "validation" else " [RÉSULTAT PRINCIPAL]"
+    L = [f"=== foot-picks BACKTEST — phase {res['phase']}{tag} ({'/'.join(res['seasons'])}, {res['n_matches']} matchs) — aucun pari placé ==="]
     pm = res["prob_metrics"]
     pm = pm[pm["sample"] == "commun"]
     for mk, lab in (("1x2", "1X2"), ("ou25", "O/U"), ("btts", "BTTS")):
@@ -147,6 +178,10 @@ def summary_text(res: dict[str, Any]) -> str:
         L.append(f"  {k:<28} n={mt['n']:>5} ROI {_pct(mt['roi']):>9} p={mt['p_value']:.3f} Holm={mt['p_holm']:.3f}")
     sig = [k for k, v in res["variants"].items() if v["metrics"]["p_holm"] < 0.05]
     L.append(f"Repère : parieur aléatoire à 6,5 % de marge ≈ {100*RANDOM_BETTOR_ROI:.0f} %. Variantes significatives après Holm : {len(sig)}")
+    for lab, per in res.get("periods", {}).items():
+        pp = per["variants"][PRINCIPAL]
+        fa = per["variants"].get("blend_|fr_avg|regles", {})
+        L.append(f"  {lab} : principale n={pp['n']} ROI {_pct(pp['roi'])} CLV {_pct(pp['clv_mean'], 2)} ; repli moyenne n={fa.get('n', 0)} ROI {_pct(fa.get('roi', float('nan')))}")
     L.append("ARGENT RÉEL : NON (go/no-go = ≥150 propositions EN DIRECT, CLV moy. > +1 %, borne basse IC95 ROI > 0)")
     return "\n".join(L[:29])
 
