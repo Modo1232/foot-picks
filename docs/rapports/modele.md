@@ -1,5 +1,61 @@
 # Rapport MODÈLE — foot-picks (outil d'aide à la décision, ne place aucun pari)
 
+## v2 (étape 3 : groupes v2, modèle sans marché) — 29/11/2026
+
+Relancé : `PYTHONPATH=src python -m footpicks.models.tuning_v2 all` (cache `data/models/v2/` ; v1.1 inchangée). Protocole v1.1 :
+sélection sur 2223 seule, 2324-2425 = pseudo-test, **2526 jamais lue**. 16 essais v2 journalisés ; essais de sélection v1 + v1.1 + v2 = **87**.
+
+**Contraintes de données** : xG 0 % (Understat en maintenance) ; compos historiques 0 % ; blessures et suspensions ~15,6 % des matchs
+1516-2526 (2324 hors SA, 2425 ; **2223 : 0 %**) ; aucun match de coupe d'Europe ; pas d'entraîneurs ; aucun appel d'API (API-Football suspendu).
+
+**Nouveaux groupes** (un test anti-fuite par groupe, `tests/test_features_v2.py`)
+- `abs_` (`features/absences.py`) : comptes « Missing Fixture », suspensions, « Questionable », absences nouvelles par rapport au match
+  précédent, `abs_covered` (non couvert → NaN, jamais 0). Pas de minutes ni de compos : **comptage simple**, sans pondération par le temps de jeu.
+  **Risque de fuite** : API-Football ne donne aucune date de publication ; les listes 2324-2425 sont les listes finales, téléchargées en 2026.
+  Rien ne garantit qu'elles étaient connues le vendredi 12:00. Elles sont donc traitées comme connues **au jour du match** : `LATE_FEATURE_GROUPS`,
+  relevé tardif seulement, jamais dans le modèle du vendredi. Contrôle : les suspensions « Red Card » ont un rouge dans le match précédent
+  dans 68 % des cas, et dans le match lui-même au taux de base (8,9 % contre 8,9 %) : pas de contamination visible après le match, sans preuve de la date.
+- `lineup_` : interface prête (compo connue, titulaires changés), feature neutre (0 sur tout l'historique) : **non testable**.
+- `xg_` : forces xG prêtes (horloge `info_cutoff`), NaN partout : **non testé**. `euro_` : aucune source, **non inventé**.
+
+**Ablation hors échantillon** : modèle sans marché = DC + GBM sur les features non-marché, puis mélange DC + GBM (`nomkt_`). Critère fixé avant
+exécution : log loss 1X2 de `nomkt_`. Gain = LL sans − LL avec (×1000, ± e.t. bootstrap par journée). Règle : gain 2223 > 2 e.t. ET gain pseudo-test ≥ 0.
+| Groupe | 2223 (sélection) | 2324-2425 (pseudo-test) | Gardé |
+|---|---|---|---|
+| ha | −0,19 ± 0,23 | −0,05 ± 0,15 | non |
+| form | +0,23 ± 0,24 | +0,30 ± 0,19 | non |
+| rest | +0,17 ± 0,26 | +0,39 ± 0,16 | non |
+| ctx | −0,21 ± 0,38 | −0,08 ± 0,26 | non |
+| promo | +0,16 ± 0,21 | +0,16 ± 0,16 | non |
+| lg | −0,17 ± 0,23 | +0,30 ± 0,15 | non |
+| (les 6 ensemble) | +0,71 ± 0,41 | +0,43 ± 0,35 | — (diagnostic) |
+| abs (matchs couverts) | **non mesurable (0 % en 2223)** | −5,3 ± 2,7 (surcouche ajustée sur 2324, lue sur 2425, 1 752 m.) | non |
+| lineup / xg / euro | non testable / non testé / absent | — | non |
+`abs_` sur les mêmes matchs couverts, avec ou sans le groupe : il **dégrade** aussi Pinnacle ouverture (−7,1 ± 2,6) et clôture (−7,7 ± 2,4).
+Causes possibles : surajustement (1 372 matchs d'entraînement) ou dérive. Aucun apport démontré. **Aucun groupe n'est gardé** : le GBM v2 ne reçoit
+que les entrées Dixon-Coles (`params.yaml`, section `v2`, `feature_groups: []`).
+
+**Modèle sans marché comparé à Pinnacle** (log loss 1X2 ; écart ×1000 ± e.t. ; échantillon commun avec Pinnacle ouverture, clôture et moyenne)
+| Saisons | Sans marché (v2) | − Pin. ouverture | − Pin. clôture | − moyenne marché | Mélange v2 − Pin. ouv. | Mélange v2 − Pin. clô. |
+|---|---|---|---|---|---|---|
+| 2223 (validation) | 0,9966 | +19,2 ± 4,2 | +21,7 ± 4,6 | +18,7 ± 4,2 | +1,2 ± 0,9 | +3,7 ± 1,8 |
+| 2324-2425 (pseudo-test) | 0,9796 | +20,4 ± 2,6 | +23,1 ± 2,9 | +19,9 ± 2,6 | −2,3 ± 0,5 | +0,4 ± 1,4 |
+| 1819 / 1920 / 2021 | 0,9843 / 0,9963 / 1,0001 | +21,4 / +21,0 / +18,8 | +23,9 / +23,4 / +23,3 | +21,5 / +20,7 / +18,7 | +0,5 / +5,5 / +1,6 | +3,0 / +7,9 / +6,1 |
+| 2122 / 2223 / 2324 / 2425 | 0,9912 / 0,9966 / 0,9749 / 0,9844 | +13,6 / +19,2 / +19,9 / +20,9 | +15,3 / +21,7 / +22,4 / +23,8 | +13,6 / +18,7 / +19,4 / +20,4 | +0,4 / +1,2 / −2,0 / −2,6 | +2,0 / +3,7 / +0,6 / +0,3 |
+O/U 2,5 sans marché − Pinnacle ouverture : +10,1 ± 2,2 (2223), +6,6 ± 1,7 (2324-2425). Avec les 6 groupes non-marché (configuration de l'énoncé,
+non sélectionnée), même constat : +18,5 ± 4,2 (2223), +20,0 ± 2,5 (pseudo-test), entre +13,7 et +21,3 sur chacune des 7 saisons.
+
+**Le modèle sans marché ne bat pas Pinnacle ouverture** : il est moins bon chaque saison des 7 saisons 1819-2425, de 14 à 21·10⁻³ en 1X2
+(> 3 e.t. à chaque fois), et moins bon aussi que la moyenne du marché et que la clôture. Sans cotes, nos features (forme, domicile, repos,
+classement, promus, championnat) n'apportent rien de mesurable au-delà de Dixon-Coles.
+Le **mélange v2** (sans marché + Pinnacle, ou la moyenne quand Pinnacle manque, régression logistique walk-forward) fait comme le mélange v1.1 :
+moins bon que l'ouverture sur 2223 (+1,2 ± 0,9) et sur 5 des 7 saisons, devant seulement en 2324-2425 (−2,3 ± 0,5), moins bon que la clôture partout
+sauf 2223 en O/U. Aucun avantage robuste.
+
+**Pour le BACKTEST** : `predict_walk_forward(matches, seasons, version="v2")` renvoie `dc_`, `gbm_` (GBM sans cotes), `nomkt_` (mélange sans
+marché) et `blend_` (mélange avec Pinnacle, repli moyenne). `version="v1"` (défaut) est inchangée. LightGBM reste déterministe (`seed`,
+`deterministic`, `force_col_wise`, `num_threads` = 4). `tuning.final` conserve désormais la section `v2` s'il réécrit `params.yaml`.
+
 ## v1.1 (corrections audit) — 29/11/2026
 
 **2526 est « grillée »** : elle a été ouverte une fois par le backtest v1. Elle ne sert plus à AUCUN réglage, ni à aucune

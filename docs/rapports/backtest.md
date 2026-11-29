@@ -69,3 +69,31 @@ refus, `--force` journalisé, HTML et résumé < 30 lignes.
   puis a passé à chaque relance (une isolée, deux suites complètes). Cause non établie (piste : non-déterminisme multi-thread de LightGBM). À surveiller.
 - Limites : pas de xG, ni blessures ni compos ; cotes FR simulées (marge uniforme) ; Pinnacle absent après mi-janvier 2026 ;
   indépendance des combinés ; heure de relevé des cotes d'ouverture approximative ; les modèles connaissent le samedi pour un match du dimanche.
+
+## v2 — règles (29/11/2026 ; rien relancé sur 2526 ; tests : `tests/test_backtest_v2.py`)
+- Conservé : cote ≥ 1,50, 0 à 2 propositions par décision, Kelly 1/4, 2 €/pari, 4 €/décision, bankroll 100 €, STOP à 50 €.
+- **Combinés désactivés par défaut** (`picks.combos.enabled: false`). Activés, ils ne partagent jamais un MATCH avec un simple (objection 13)
+  et leur proba = produit × min(1, `joint_ratio`) avec un avertissement (`combo_joint_factor`).
+- **Test d'indépendance** (`python -m footpicks.backtest.combos`, validation 2223-2425, IC95 bootstrap par date, 2 000 tirages) :
+  fréquence « deux jambes gagnantes » / moyenne(p1 × p2), paires du même jour, matchs différents.
+  | échantillon | n paires | obs. | ratio / produit **modèle** | ratio / produit **marché** (Pinnacle) | corr. résidus |
+  |---|---|---|---|---|---|
+  | combinés proposés par la v1 (12 variantes) | 140 | 0,264 | 0,822 [0,611 ; 1,045] | 1,021 [0,753 ; 1,292] | −0,12 [−0,29 ; +0,05] |
+  | candidats edge > 0 (6 couples modèle × cotes) | 141 544 | 0,150 | **0,775 [0,745 ; 0,804]** | 0,978 [0,940 ; 1,014] | +0,001 [−0,006 ; +0,008] |
+  | toutes les sélections cotées | 200 000 | 0,250 | 0,998 [0,992 ; 1,004] | 0,998 [0,992 ; 1,004] | +0,001 |
+  | contrôle positif : nul + moins de 2,5 buts, même match | 5 269 | 0,184 | 1,496 [1,41 ; 1,58] | 1,523 [1,44 ; 1,61] | +0,29 |
+  Lecture : entre deux matchs différents, **l'indépendance n'est pas rejetée** (aucune des 4 strates championnat × marché ne la rejette à 5 % ;
+  même championnat, toutes cotes : 0,983 [0,960 ; 1,005], légère tendance négative à surveiller ; le contrôle positif prouve que le test détecte une dépendance). Mais le **produit des probas du modèle** sur des jambes
+  choisies pour leur edge est rejeté : 22 % de « deux gagnantes » en moins que prévu (blend + FR simulée : 0,62 [0,32 ; 0,99] ; DC 0,67-0,70 ;
+  GBM 0,83-0,85 ; blend + Bet365 1,05 [0,91 ; 1,19]). C'est la malédiction du vainqueur (p surestimée sur chaque jambe), au carré dans un combiné.
+  D'où, en config : `product_rejected: true, joint_ratio: 0.775` (valeur du test, pas réglée sur un ROI).
+- **−71 % des combinés v1 (holdout, lecture des résultats figés)** : 6 combinés, 1,20 € misés, 1 gagné, −0,85 €. Avec les probas du marché,
+  on attendait 1,55 gagné et P(≤ 1 gagné) = 51 % (41 % avec le modèle) : **le chiffre est du bruit**. La structure est ailleurs : double marge
+  ⇒ espérance ≈ (1/1,065)² − 1 ≈ −12 %, plus la surestimation du modèle ci-dessus. (Les « 8 paris » à −70,9 % sont la variante principale en janv-mai 2026, autre sujet.)
+- **Filtre CLV** (`picks.clv_filter`, `min_market_edge: 0.02` fixé a priori = 2 × la CLV moyenne exigée au go/no-go) : cote > 1/p_marché × 1,02 ET edge modèle > 0.
+  p_marché = moyenne `avg_*` sans marge (repli Pinnacle) ; Bet365 est dans cette moyenne et ne peut pas en être retiré ; en direct, `consensus_fair_probs`
+  exclut le bookmaker proposé (The Odds API). Honnêtement : la cote FR simulée vaut 1/(p_Pinnacle × 1,065), elle ne passe que si p_moyenne/p_Pinnacle > 1,086
+  (rare, surtout des outsiders) ; `fr_avg` ne passe jamais. Validation (comptage, sans ROI) : FR simulée 6 candidats passent sur 376 (edge > 0, cote ≥ 1,50) ;
+  Bet365 99 sur 2 137. Le backtest v2 « FR simulée » aura donc presque 0 proposition : c'est attendu ; le filtre n'a de sens qu'en direct (vraies cotes Winamax/Betclic).
+- **Horloge** (`backtest.group_by: cutoff`) : une décision par relevé (`info_cutoff`, ven./mar. 12:00) avec tous les matchs de la fenêtre ; bankroll = paris dont
+  `result_time` < relevé ; plafonds par relevé (donc ≤ 4 propositions/semaine) ; `group_by: date` reproduit la v1. Essais consignés dans `docs/essais/configurations.jsonl`.
