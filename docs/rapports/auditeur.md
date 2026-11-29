@@ -48,3 +48,41 @@ Tout a été vérifié en exécutant du code (scripts dans le scratchpad, tests 
    manquait : ajouté dans `tests/audit/` (`test_pipeline_no_leak_real_db`).
 
 Phase 2 à faire : source des cotes « françaises » simulées (ouverture vs clôture), CLV, appariement prédictions/cotes, traitement des matchs sans Pinnacle en 2526.
+
+## Phase 2 — backtest et holdout 2526 (vérifications : `tests/audit/test_audit_phase2.py`, 9 tests, 2 s, sur les résultats figés)
+Vérifié sans objection : **règlement de chaque pari refait à la main depuis la base** (variantes mélange FR simulée / Bet365 / repli moyenne,
+GBM Bet365 : 812 paris dont 10 Bet365 tirés au hasard affichés) → cote, issue H/D/A/1X/X2/12/O/U, gain, proba, CLV : 0 écart ;
+cotes Bet365 = colonnes d'OUVERTURE `b365_*` (égales à la clôture sur 3 % des matchs seulement) ; ROI = gains / mises pour les 18 variantes ;
+combinés (6) et double chance (1) réglés correctement ; `propose_day` : liste blanche de 9 colonnes, aucune de résultat/clôture ; bankroll de décision
+= bankroll de la veille (identité vérifiée dans les 9 journaux « règles ») ; plafonds 2 € / combiné 1 € / 4 € par jour / 2 propositions, cote ≥ 1,50,
+aucun pari après le STOP (DC : 49,06 € et 49,52 €, puis 57 et 144 jours STOP) ; journal : un seul LANCEMENT, sha256 actuels = journal sauf `run.py`
+(conforme à la NOTE) ; correctif MODÈLE (18:58) antérieur au lancement (19:20), probas de validation réécrites à 19:20.
+
+8. **MAJEUR — Le ROI +14,3 % de la variante principale n'est pas un résultat : c'est 2,64 € de gain sur 18,50 € misés, et la CLV le contredit.**
+   Preuve : pour la FR simulée, CLV = −log(1,065) + mouvement ouverture→clôture ; CLV mesurée −6,49 % ⇒ mouvement moyen −0,19 % (test
+   `test_clv_fr_sim_is_margin_plus_market_move`) : les sélections ne battent pas le marché, espérance ≈ −6 %. IC95 [−13,7 ; +37,6], p = 0,14 (journée)
+   ou 0,16 (semaine : 20 blocs) ; 52 des 60 paris en août-déc. Correction : en tête du rapport, donner la CLV et l'espérance déduite (≈ −6 %)
+   comme estimateur principal, le ROI comme anecdotique ; afficher aussi la part « mouvement de marché » de la CLV, hors marge.
+9. **MINEUR — « Clôture pire que l'ouverture » et « le mélange bat la clôture » en 2526 : bruit, pas un bug.** Alignement vérifié (898 matchs, mêmes
+   matchs pour toutes les sources ; `ps==psc` 1,2 % ; corr p_h ouverture/clôture 0,990 ; marge 3,5 % → 3,0 % ; la moyenne du marché montre la même
+   anomalie, clôture − ouverture +0,42). Écarts ×1000 (± e.t. bootstrap par journée) : clôture − ouverture +1,23 ± 1,80 (les 10 saisons
+   précédentes : −1,6 à −4,5) ; mélange − ouverture −2,9 ± 1,7 ; mélange − clôture −4,1 ± 2,2 (< 2 e.t., et sur 1819-2425 le mélange perd
+   contre la clôture chaque saison). Correction : écrire ces écarts avec leur erreur type, et ne jamais dire « bat la clôture ».
+10. **MINEUR — Bet365 réelle + règles +6,9 % (243 paris, 124,60 € misés) : chiffres justes, p = 0,22, CLV −3,0 %** ; c'est l'une des 6 variantes
+    positives sur 18 (Holm 1,00). Rien ne permet d'y lire un avantage.
+11. **MINEUR — Horloge de l'information.** Les cotes d'ouverture datent du vendredi/mardi, mais les features (dates strictement antérieures) et
+    la bankroll d'un match du dimanche intègrent les résultats du vendredi/samedi ; les blocs DC commencent le samedi en EPL/SA (fin du bloc
+    précédent = vendredi soir inclus). Petit avantage d'information face à la cote prise. Correction : regrouper les décisions par « fenêtre de relevé »
+    (ven.→jeu.) et n'utiliser que les matchs antérieurs au relevé.
+12. **MINEUR — Bootstrap et Holm.** Unité = date civile ; au niveau semaine, l'IC bouge à peine (ci-dessus) : acceptable. Holm sur 18 (holdout) /
+    12 (validation) variantes : bon compte. La « p-valeur » = part des ROI bootstrap ≤ 0 (percentile, pas un test sous H0) : approximatif, à dire.
+13. **Avis sur les trois lectures de règles.** (a) Kelly plafonné puis ÷ 2 (combiné ≤ 1 €) : lecture la plus prudente, d'accord.
+    (b) Simple + combiné sur deux issues du même match autorisés : à interdire (même match = même risque, l'hypothèse d'indépendance est déjà
+    fausse) ; 0 cas dans la variante principale, 11 jours dans GBM + Bet365. (c) FR simulée non pariable sans Pinnacle : juste (pas de référence),
+    mais la variante principale n'a alors que 8 paris en janv-mai : le holdout principal = 4,5 mois ; la variante « repli moyenne » doit être citée à côté.
+14. **MINEUR — Échec ponctuel du test anti-fuite synthétique : pas une fuite, cause non reproduite.** Structurellement, pour 1819, GBM (≤ 1617,
+    calibré 1718) et mélange (< 1819) ne voient aucune donnée perturbée ; seul DC le pourrait, et il est strict. Expériences : 6 exécutions
+    simultanées (charge ≈ 27 sur 4 cœurs) → probas **bit à bit identiques** (même sha256) ; LightGBM `force_col_wise` vs `force_row_wise` :
+    écart 0,0 ; DC (fork) relancé après LightGBM : identique, sans blocage. Holdout réel brouillé à partir du 2025-11-01 : 467 matchs ≤ D identiques
+    (écart 0,0) ; `probs_holdout.pkl` et `probs_validation.pkl` reproduits à 0,0 par le code actuel. Correction : figer `force_col_wise=True`
+    (LightGBM choisit sinon le mode selon une mesure de temps), et faire afficher par le test l'assertion et l'écart max en cas d'échec.
