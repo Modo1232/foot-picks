@@ -45,7 +45,7 @@ DEV: list[str] = CFG["seasons"]["warmup"] + TUNING + VALID
 
 # Grille DC (petite, documentée) : étape 1 xi × w_xg ; étape 2 l2 × new_team_offset au meilleur (xi, w_xg).
 XI_GRID = [0.001, 0.0015, 0.002, 0.003, 0.004]
-WXG_GRID = [0.0, 0.25, 0.5, 0.75, 1.0]
+WXG_GRID = [0.0]  # xG absents de la base (Understat hors service) : w_xg non testable, fixé à 0. Grille prévue : [0, .25, .5, .75, 1]
 L2_GRID = [0.3, 1.0, 3.0, 10.0]
 OFFSET_GRID = [0.0, 0.15, 0.3]
 DC_FIXED = {"refit_every_days": 7, "max_history_days": 1100, "min_train_matches": 150}

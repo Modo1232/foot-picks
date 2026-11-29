@@ -65,7 +65,7 @@ def build_dataset(
     if dc is None:
         dc = walk_forward_dc(m, n_jobs=n_jobs, **dc_kwargs(params))
     base = m.set_index("match_id", drop=False)
-    pin = market_probs(base).add_prefix("pin_")
+    pin = market_probs(base, ou_fallback_avg=True).add_prefix("pin_")  # O/U : Pinnacle, sinon moyenne
     parts = [base[[c for c in META_COLS if c in base.columns]], dc.reindex(base.index), pin]
     if features is not None:
         f = features.reindex(base.index)
