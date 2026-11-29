@@ -1,0 +1,43 @@
+source,league,source_name,canonical,method,verified
+understat,BUN,Arminia Bielefeld,Bielefeld,manual,0
+understat,BUN,Bayer Leverkusen,Leverkusen,manual,0
+understat,BUN,Borussia Dortmund,Dortmund,manual,0
+understat,BUN,Borussia M.Gladbach,M'gladbach,manual,0
+understat,BUN,Eintracht Frankfurt,Ein Frankfurt,manual,0
+understat,BUN,FC Cologne,FC Koln,manual,0
+understat,BUN,FC Heidenheim,Heidenheim,manual,0
+understat,BUN,Fortuna Duesseldorf,Fortuna Dusseldorf,manual,0
+understat,BUN,Greuther Fuerth,Greuther Furth,manual,0
+understat,BUN,Hamburger SV,Hamburg,manual,0
+understat,BUN,Hannover 96,Hannover,manual,0
+understat,BUN,Hertha Berlin,Hertha,manual,0
+understat,BUN,Mainz 05,Mainz,manual,0
+understat,BUN,Nuernberg,Nurnberg,manual,0
+understat,BUN,RasenBallsport Leipzig,RB Leipzig,manual,0
+understat,BUN,St. Pauli,St Pauli,manual,0
+understat,BUN,VfB Stuttgart,Stuttgart,manual,0
+understat,EPL,Manchester City,Man City,manual,0
+understat,EPL,Manchester United,Man United,manual,0
+understat,EPL,Newcastle United,Newcastle,manual,0
+understat,EPL,Nottingham Forest,Nott'm Forest,manual,0
+understat,EPL,West Bromwich Albion,West Brom,manual,0
+understat,EPL,Wolverhampton Wanderers,Wolves,manual,0
+understat,L1,Clermont Foot,Clermont,manual,0
+understat,L1,GFC Ajaccio,Ajaccio GFCO,manual,0
+understat,L1,Paris Saint Germain,Paris SG,manual,0
+understat,L1,Saint-Etienne,St Etienne,manual,0
+understat,LIGA,Athletic Club,Ath Bilbao,manual,0
+understat,LIGA,Atletico Madrid,Ath Madrid,manual,0
+understat,LIGA,Celta Vigo,Celta,manual,0
+understat,LIGA,Deportivo La Coruna,La Coruna,manual,0
+understat,LIGA,Espanyol,Espanol,manual,0
+understat,LIGA,Rayo Vallecano,Vallecano,manual,0
+understat,LIGA,Real Betis,Betis,manual,0
+understat,LIGA,Real Oviedo,Oviedo,manual,0
+understat,LIGA,Real Sociedad,Sociedad,manual,0
+understat,LIGA,Real Valladolid,Valladolid,manual,0
+understat,LIGA,SD Huesca,Huesca,manual,0
+understat,LIGA,Sporting Gijon,Sp Gijon,manual,0
+understat,SA,AC Milan,Milan,manual,0
+understat,SA,Parma Calcio 1913,Parma,manual,0
+understat,SA,SPAL 2013,Spal,manual,0
