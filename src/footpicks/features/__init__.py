@@ -10,8 +10,12 @@ informations pré-match du match lui-même (équipes, championnat, date, cotes d
 calendrier (dates des matchs). ``mode="date"`` : ancienne règle v1 (dates strictement antérieures).
 
 Groupes (préfixe de colonne = nom du groupe, pour l'ablation) : voir ``FEATURE_GROUPS``.
-Le groupe ``mktmove`` (clôture) est à part, dans ``LATE_FEATURE_GROUPS`` : il n'est ajouté que
-si ``include_late=True`` (scénario de relevé des cotes juste avant le coup d'envoi).
+Les groupes ``mktmove`` (clôture), ``abs`` (blessures / suspensions API-Football, date de
+publication inconnue) et ``lineup`` (compo officielle, ~1 h avant le match) sont à part, dans
+``LATE_FEATURE_GROUPS`` : ils ne sont ajoutés que si ``include_late=True`` ou demandés dans
+``groups`` (scénario « relevé tardif », jour du match ; JAMAIS le scénario principal du vendredi).
+``xg`` (v2) : prêt, mais NaN tant qu'Understat est indisponible (non testé).
+Pas de groupe ``euro_`` (fatigue de coupe d'Europe) : aucune source de matchs de coupe ; non inventé.
 """
 from __future__ import annotations
 
@@ -21,7 +25,7 @@ from collections.abc import Iterable
 
 import pandas as pd
 
-from . import context, form, home_away, league, market, promoted, rest
+from . import absences, context, form, home_away, league, lineup, market, promoted, rest, xg
 from ._common import prepare, team_long
 
 log = logging.getLogger("footpicks.features")
@@ -34,10 +38,16 @@ FEATURE_GROUPS: dict[str, list[str]] = {
     "promo": list(promoted.COLUMNS),
     "lg": list(league.COLUMNS),
     "mkt": list(market.COLUMNS),
+    "xg": list(xg.COLUMNS),
 }
-LATE_FEATURE_GROUPS: dict[str, list[str]] = {"mktmove": list(market.MOVE_COLUMNS)}
+LATE_FEATURE_GROUPS: dict[str, list[str]] = {
+    "mktmove": list(market.MOVE_COLUMNS),
+    "abs": list(absences.COLUMNS),
+    "lineup": list(lineup.COLUMNS),
+}
+MARKET_GROUPS: frozenset[str] = frozenset({"mkt", "mktmove"})  # exclus du modèle « sans marché » (v2)
 
-__all__ = ["build_features", "FEATURE_GROUPS", "LATE_FEATURE_GROUPS", "feature_columns"]
+__all__ = ["build_features", "FEATURE_GROUPS", "LATE_FEATURE_GROUPS", "MARKET_GROUPS", "feature_columns"]
 
 
 def feature_columns(groups: Iterable[str] | None = None) -> list[str]:
@@ -53,20 +63,23 @@ def build_features(
     include_late: bool = False,
     form_half_life_days: float = form.FORM_HALF_LIFE_DAYS,
     mode: str = "snapshot",
+    af: "absences.AfData | None" = None,
+    lineups: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Features pré-match de chaque match, indexées par ``match_id`` (même ordre que ``matches``).
 
-    groups : sous-ensemble de ``FEATURE_GROUPS`` (défaut : tous). include_late : ajoute ``mktmove_``
-    (cotes de clôture -> à n'utiliser QUE pour un relevé tardif). mode : ``"snapshot"`` (horloge du
-    relevé des cotes, défaut) ou ``"date"`` (v1).
+    groups : sous-ensemble de ``FEATURE_GROUPS`` / ``LATE_FEATURE_GROUPS`` (défaut : tous les groupes
+    du vendredi). include_late : ajoute ``mktmove_``, ``abs_`` et ``lineup_`` (jour du match -> à
+    n'utiliser QUE pour un relevé tardif). mode : ``"snapshot"`` (horloge du relevé des cotes, défaut)
+    ou ``"date"`` (v1). af / lineups : données API-Football (défaut : lues dans la base).
     """
     t0 = time.perf_counter()
     wanted = list(FEATURE_GROUPS) if groups is None else list(groups)
     unknown = set(wanted) - set(FEATURE_GROUPS) - set(LATE_FEATURE_GROUPS)
     if unknown:
         raise ValueError(f"groupes inconnus : {sorted(unknown)}")
-    if include_late and "mktmove" not in wanted:
-        wanted.append("mktmove")
+    if include_late:
+        wanted += [g for g in LATE_FEATURE_GROUPS if g not in wanted]
     df = prepare(matches, mode=mode)
     tm = team_long(df)
     lgm = league.league_means(df) if {"lg", "ha", "promo"} & set(wanted) else None
@@ -79,6 +92,9 @@ def build_features(
         "lg": lambda: league.compute(df, lgm),
         "mkt": lambda: market.compute(df),
         "mktmove": lambda: market.compute_move(df),
+        "xg": lambda: xg.compute(df, tm),
+        "abs": lambda: absences.compute(df, af),
+        "lineup": lambda: lineup.compute(df, lineups),
     }
     parts = []
     for g in wanted:

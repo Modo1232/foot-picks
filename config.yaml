@@ -20,8 +20,23 @@ picks:
   max_per_day: 2
   max_combo_legs: 2
   min_edge: 0.0
+  combos:                    # v2 : combinés DÉSACTIVÉS par défaut (indépendance non démontrée, objection 13)
+    enabled: false
+    # Si activés : proba du combiné = produit × min(1, joint_ratio) quand le test d'indépendance
+    # (validation 2223-2425, jamais 2526) rejette l'indépendance ; sinon produit + avertissement.
+    # Valeurs recopiées du test (python -m footpicks.backtest.combos), pas réglées sur un ROI.
+    # Test du 29/11/2026 (2223-2425, 141 544 paires) : entre matchs, dépendance NON rejetée (ratio
+    # marché 0,978 [0,940 ; 1,014]) ; mais produit des p modèle rejeté : 0,775 [0,745 ; 0,804].
+    independence: {product_rejected: true, joint_ratio: 0.775, dependence_rejected: false,
+                   source: "python -m footpicks.backtest.combos, validation 2223-2425"}
+  clv_filter:                # v2 : la cote proposée doit battre la proba équitable du MARCHÉ
+    enabled: true
+    # cote > 1 / p_marché_équitable × (1 + min_market_edge), en plus de edge modèle > min_edge.
+    # 0,02 fixé a priori (= 2 × la CLV moyenne exigée au go/no-go), jamais réglé sur les résultats.
+    min_market_edge: 0.02
 backtest:
   fr_margin: 0.065           # marge moyenne simulée Winamax/Betclic
+  group_by: cutoff           # v2 : décisions et bankroll par relevé (info_cutoff) ; "date" = v1
 go_no_go:
   min_live_picks: 150
   min_mean_clv: 0.01

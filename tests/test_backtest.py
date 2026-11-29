@@ -13,8 +13,13 @@ from footpicks.backtest.engine import CANDIDATE_COLUMNS, build_candidates, evalu
 from footpicks.backtest.staking import StakeRules, kelly_fraction, round_stake, stake_for
 from footpicks.config import load_config
 
-CFG = load_config()
+CFG = load_config()  # configuration v2 réelle (combinés désactivés, filtre CLV, regroupement par relevé)
 RULES = StakeRules.from_config(CFG)
+# Règles v1 (combinés actifs, sans filtre CLV, journée = date) pour les tests historiques des règles.
+CFG_V1 = copy.deepcopy(CFG)
+CFG_V1["picks"]["combos"] = {"enabled": True}
+CFG_V1["picks"]["clv_filter"] = {"enabled": False}
+CFG_V1["backtest"]["group_by"] = "date"
 
 
 def cand(rows: list[tuple]) -> pd.DataFrame:
@@ -53,16 +58,16 @@ def test_stake_rounding_caps_and_minimum() -> None:
 
 # --------------------------------------------------------------------------- règles du jour
 def test_min_odds_for_singles_and_nothing_if_nothing_passes() -> None:
-    assert propose_day(cand([("m1", "H", 0.9, 1.40)]), 100.0, CFG) == []  # cote < 1,50, un seul match : rien
-    assert propose_day(cand([("m1", "H", 0.30, 3.0), ("m2", "A", 0.2, 4.0)]), 100.0, CFG) == []  # aucun edge > 0
-    assert propose_day(cand([]), 100.0, CFG) == []
-    props = propose_day(cand([("m1", "H", 0.75, 1.50)]), 100.0, CFG)
+    assert propose_day(cand([("m1", "H", 0.9, 1.40)]), 100.0, CFG_V1) == []  # cote < 1,50, un seul match : rien
+    assert propose_day(cand([("m1", "H", 0.30, 3.0), ("m2", "A", 0.2, 4.0)]), 100.0, CFG_V1) == []  # aucun edge > 0
+    assert propose_day(cand([]), 100.0, CFG_V1) == []
+    props = propose_day(cand([("m1", "H", 0.75, 1.50)]), 100.0, CFG_V1)
     assert len(props) == 1 and props[0].kind == "simple"  # 1,50 incluse
 
 
 def test_max_two_per_day_and_caps() -> None:
     rows = [(f"m{i}", "H", 0.8, 2.0) for i in range(6)] + [(f"m{i}", "O2.5", 0.8, 1.9) for i in range(6)]
-    dec = evaluate_day_options(cand(rows), 100.0, CFG)
+    dec = evaluate_day_options(cand(rows), 100.0, CFG_V1)
     assert 1 <= len(dec.chosen) <= 2
     assert all(p.stake <= 2.0 + 1e-9 for p in dec.chosen)
     assert sum(p.stake for p in dec.chosen) <= 4.0 + 1e-9
@@ -73,7 +78,7 @@ def test_max_two_per_day_and_caps() -> None:
 
 
 def test_daily_cap_applied_when_binding() -> None:
-    cfg = copy.deepcopy(CFG)
+    cfg = copy.deepcopy(CFG_V1)
     cfg["bankroll"]["max_daily_stake"] = 3.0
     dec = evaluate_day_options(cand([("m1", "H", 0.8, 2.0), ("m2", "H", 0.8, 2.0)]), 100.0, cfg)
     assert sum(p.stake for p in dec.chosen) == pytest.approx(3.0)
@@ -81,15 +86,15 @@ def test_daily_cap_applied_when_binding() -> None:
 
 def test_one_selection_per_match_for_singles() -> None:
     # un seul match avec deux sélections d'edge > 0 : au plus un simple sur ce match
-    dec = evaluate_day_options(cand([("m1", "H", 0.6, 2.0), ("m1", "1X", 0.9, 1.6)]), 100.0, CFG)
+    dec = evaluate_day_options(cand([("m1", "H", 0.6, 2.0), ("m1", "1X", 0.9, 1.6)]), 100.0, CFG_V1)
     assert [p.kind for p in dec.chosen] == ["simple"]
 
 
 def test_combo_legs_from_different_matches_and_half_stake() -> None:
     # même match : pas de combiné
-    assert propose_day(cand([("m1", "H", 0.9, 1.3), ("m1", "O2.5", 0.9, 1.3)]), 100.0, CFG) == []
+    assert propose_day(cand([("m1", "H", 0.9, 1.3), ("m1", "O2.5", 0.9, 1.3)]), 100.0, CFG_V1) == []
     # deux matchs, cotes < 1,50 seules (pas de simple) mais 1,69 ensemble -> 1 combiné
-    props = propose_day(cand([("m1", "H", 0.9, 1.3), ("m2", "A", 0.9, 1.3)]), 100.0, CFG)
+    props = propose_day(cand([("m1", "H", 0.9, 1.3), ("m2", "A", 0.9, 1.3)]), 100.0, CFG_V1)
     assert len(props) == 1 and props[0].kind == "combine"
     p = props[0]
     assert {lg.match_id for lg in p.legs} == {"m1", "m2"}
@@ -97,14 +102,14 @@ def test_combo_legs_from_different_matches_and_half_stake() -> None:
     full = min(kelly_fraction(p.edge, p.odds, 0.25) * 100, 2.0)
     assert p.stake == pytest.approx(round_stake(full * 0.5))
     # combiné dont la cote totale < 1,50 : refusé
-    assert propose_day(cand([("m1", "H", 0.95, 1.1), ("m2", "A", 0.95, 1.2)]), 100.0, CFG) == []
+    assert propose_day(cand([("m1", "H", 0.95, 1.1), ("m2", "A", 0.95, 1.2)]), 100.0, CFG_V1) == []
     # une jambe d'edge ≤ 0 : refusé
-    assert propose_day(cand([("m1", "H", 0.9, 1.3), ("m2", "A", 0.7, 1.4)]), 100.0, CFG) == []
+    assert propose_day(cand([("m1", "H", 0.9, 1.3), ("m2", "A", 0.7, 1.4)]), 100.0, CFG_V1) == []
 
 
 def test_simple_plus_combo_never_reuses_a_selection() -> None:
     rows = [("m1", "H", 0.6, 2.2), ("m2", "H", 0.9, 1.3), ("m3", "A", 0.9, 1.3), ("m1", "1X", 0.95, 1.2)]
-    dec = evaluate_day_options(cand(rows), 100.0, CFG)
+    dec = evaluate_day_options(cand(rows), 100.0, CFG_V1)
     keys = [k for p in dec.chosen for k in p.keys]
     assert len(keys) == len(set(keys))
     assert "1 simple + 1 combiné" in dec.options_ev
@@ -112,23 +117,23 @@ def test_simple_plus_combo_never_reuses_a_selection() -> None:
 
 def test_option_maximises_expected_value() -> None:
     rows = [("m1", "H", 0.6, 2.2), ("m2", "D", 0.35, 3.4), ("m3", "H", 0.9, 1.3), ("m4", "A", 0.9, 1.3)]
-    dec = evaluate_day_options(cand(rows), 100.0, CFG)
+    dec = evaluate_day_options(cand(rows), 100.0, CFG_V1)
     assert dec.options_ev[dec.option] == pytest.approx(max(dec.options_ev.values()))
     assert sum(p.ev for p in dec.chosen) == pytest.approx(dec.options_ev[dec.option])
 
 
 def test_stop_at_50() -> None:
     rows = [("m1", "H", 0.8, 2.0)]
-    assert propose_day(cand(rows), 50.0, CFG) == []
-    assert propose_day(cand(rows), 49.0, CFG) == []
-    assert len(propose_day(cand(rows), 50.1, CFG)) == 1
+    assert propose_day(cand(rows), 50.0, CFG_V1) == []
+    assert propose_day(cand(rows), 49.0, CFG_V1) == []
+    assert len(propose_day(cand(rows), 50.1, CFG_V1)) == 1
 
 
 def test_propose_day_rejects_result_and_closing_columns() -> None:
     c = cand([("m1", "H", 0.8, 2.0)])
     for col in ("ftr", "fthg", "psc_h", "won", "fair_close", "avgc_h", "b365c_h"):
         with pytest.raises(ValueError):
-            propose_day(c.assign(**{col: 1.0}), 100.0, CFG)
+            propose_day(c.assign(**{col: 1.0}), 100.0, CFG_V1)
 
 
 # --------------------------------------------------------------------------- données synthétiques
@@ -221,7 +226,7 @@ def test_simulation_stop_is_permanent() -> None:
             rows.append((f"m{d}_{k}", "H", 0.9, 2.0, date))
     c = cand(rows)
     settle = pd.DataFrame({"match_id": c["match_id"], "selection": c["selection"], "won": 0.0, "fair_close": 2.0, "close_fallback": False})
-    bets, journal, eq = simulate_rules(c, settle, CFG)
+    bets, journal, eq = simulate_rules(c, settle, CFG_V1)
     stop_day = journal.index[journal["bankroll_after"] <= 50].min()
     assert stop_day < days - 1
     assert (journal.loc[stop_day + 1:, "option"] == "STOP").all()
@@ -234,13 +239,13 @@ def test_same_day_results_do_not_change_same_day_decisions() -> None:
     m = synth_matches(30, 4)
     pr = synth_probs(m)
     c, s = build_candidates(m, pr, "blend_", "fr_sim", 0.065)
-    b1, j1, _ = simulate_rules(c, s, CFG)
+    b1, j1, _ = simulate_rules(c, s, CFG_V1)
     dates = sorted(c["date"].unique())
     d = dates[15]
     s2 = s.copy()
     s2.loc[s2["match_id"].isin(c.loc[c["date"] >= d, "match_id"]), "won"] = np.random.default_rng(5).integers(0, 2, (s2["match_id"].isin(c.loc[c["date"] >= d, "match_id"])).sum())
     s2.loc[s2["match_id"].isin(c.loc[c["date"] >= d, "match_id"]), "fair_close"] = 1.01
-    b2, j2, _ = simulate_rules(c, s2, CFG)
+    b2, j2, _ = simulate_rules(c, s2, CFG_V1)
     k = ["date", "label", "stake", "odds"]
     pd.testing.assert_frame_equal(b1[b1["date"] <= d][k].reset_index(drop=True), b2[b2["date"] <= d][k].reset_index(drop=True))
     assert len(b1) > 0
@@ -257,7 +262,7 @@ def test_propose_day_only_sees_pre_match_columns(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(engine, "evaluate_day_options", spy)
     m = synth_matches(10, 4)
     c, s = build_candidates(m, synth_probs(m), "blend_", "fr_sim", 0.065)
-    simulate_rules(c, s, CFG)
+    simulate_rules(c, s, CFG_V1)
     assert seen
     for cols in seen:
         assert set(cols) <= set(CANDIDATE_COLUMNS)
@@ -267,7 +272,7 @@ def test_propose_day_only_sees_pre_match_columns(monkeypatch: pytest.MonkeyPatch
 def test_flat_strategy() -> None:
     m = synth_matches(20, 4)
     c, s = build_candidates(m, synth_probs(m), "blend_", "fr_sim", 0.065)
-    bets, eq = simulate_flat(c, s, CFG)
+    bets, eq = simulate_flat(c, s, CFG_V1)
     assert len(bets) > 0
     assert (bets["stake"] == 1.0).all() and (bets["odds"] >= 1.5).all() and (bets["edge"] > 0).all()
     assert eq["bankroll"].iloc[-1] == pytest.approx(100 + bets["profit"].sum())

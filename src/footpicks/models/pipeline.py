@@ -1,6 +1,11 @@
 """Chaîne complète walk-forward DC -> GBM -> mélange, avec paramètres figés (params.yaml).
 
-`predict_walk_forward(matches, seasons, config)` est le point d'entrée de l'agent BACKTEST.
+`predict_walk_forward(matches, seasons, config, version="v1")` est le point d'entrée de l'agent BACKTEST.
+
+Versions (params.yaml) : ``v1`` (= v1.1, clés de premier niveau, défaut, inchangée) et ``v2``
+(section ``v2:``) : GBM « sans marché » (aucune cote en entrée, ni ``mkt_`` ni ``mktmove_``),
+mélange sans marché DC + GBM (colonnes ``nomkt_``) et mélange avec Pinnacle ouverture, ou la
+moyenne du marché quand Pinnacle manque (colonnes ``blend_``).
 """
 from __future__ import annotations
 
@@ -25,17 +30,28 @@ DC_INPUT_COLS = ["dc_p_h", "dc_p_d", "dc_p_a", "dc_p_o25", "dc_p_btts_y", "dc_la
 META_COLS = ["match_id", "league", "season", "date", "home_team", "away_team", "fthg", "ftag"]
 
 
-def load_params(path: str | Path | None = None) -> dict[str, Any]:
+VERSIONS = ("v1", "v2")
+
+
+def load_params(path: str | Path | None = None, version: str = "v1") -> dict[str, Any]:
+    """Paramètres figés. ``v1`` : clés de premier niveau (v1.1, intactes) ; ``v2`` : section ``v2``."""
+    if version not in VERSIONS:
+        raise ValueError(f"version inconnue : {version!r} (attendu : {VERSIONS})")
     with open(path or PARAMS_PATH, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        allp = yaml.safe_load(f)
+    if version == "v2":
+        if "v2" not in allp:
+            raise KeyError("params.yaml n'a pas de section v2")
+        return {**allp["v2"], "version": "v2"}
+    return {k: v for k, v in allp.items() if k not in VERSIONS}
 
 
-def _resolve_params(config: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_params(config: dict[str, Any] | None, version: str = "v1") -> dict[str, Any]:
     if config and "dc" in config:
         return config
     if config and isinstance(config.get("models"), dict) and "params" in config["models"]:
-        return load_params(config["models"]["params"])
-    return load_params()
+        return load_params(config["models"]["params"], version)
+    return load_params(version=version)
 
 
 def info_clock(params: dict[str, Any]) -> str:
@@ -107,7 +123,15 @@ def run_models(
     bp = params["blend"]
     blend = walk_forward_blend(d, seasons, tuple(bp.get("sources", ["dc_", "gbm_", "pin_"])), float(bp.get("C", 1.0)), bool(bp.get("per_league", False)))
     d = d.join(blend, on="match_id")
-    cols_out = [f"{p}{c}" for p in ("dc_", "gbm_", "blend_") for c in PROB_COLS]
+    prefixes = ["dc_", "gbm_", "blend_"]
+    if "nomkt" in params:  # v2 : mélange sans marché (DC + GBM sans cotes)
+        npar = params["nomkt"]
+        srcs = tuple(npar.get("sources", ["dc_", "gbm_"]))
+        assert "pin_" not in srcs, "le mélange « sans marché » ne doit pas lire de cotes"
+        nm = walk_forward_blend(d, seasons, srcs, float(npar.get("C", 1.0)), bool(npar.get("per_league", False)), prefix="nomkt_")
+        d = d.join(nm, on="match_id")
+        prefixes = ["dc_", "gbm_", "nomkt_", "blend_"]
+    cols_out = [f"{p}{c}" for p in prefixes for c in PROB_COLS]
     out = d[d["season"].isin(seasons)].set_index("match_id")
     for c in cols_out:
         if c not in out.columns:
@@ -121,8 +145,12 @@ def predict_walk_forward(
     config: dict[str, Any] | None = None,
     build_features: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     feature_groups: dict[str, list[str]] | None = None,
+    version: str = "v1",
 ) -> pd.DataFrame:
     """Probabilités walk-forward des saisons demandées, indexées par match_id.
+
+    ``version="v2"`` : paramètres de la section ``v2`` ; colonnes supplémentaires ``nomkt_`` (modèle
+    sans marché) ; ``gbm_`` y est le GBM sans cotes, ``blend_`` le mélange avec Pinnacle (repli moyenne).
 
     Colonnes : dc_/gbm_/blend_ × p_h p_d p_a p_o25 p_u25 p_btts_y p_btts_n. Chaque prédiction
     n'utilise que des matchs TERMINÉS avant son ``info_cutoff`` (relevé de ses cotes d'ouverture,
@@ -131,7 +159,7 @@ def predict_walk_forward(
     (ou `config` s'il contient les clés dc/gbm/blend). Seuls les matchs des saisons <= max(seasons)
     sont utilisés.
     """
-    params = _resolve_params(config)
+    params = _resolve_params(config, version)
     m = matches.copy()
     m["season"] = m["season"].astype(str)
     smax = max(season_key(s) for s in seasons)
@@ -151,6 +179,8 @@ def predict_walk_forward(
             feature_groups = None
     feats = build_features(m)
     fcols = select_feature_cols(feats, feature_groups, params["gbm"].get("feature_groups", "all"))
+    if params.get("version") == "v2" or "nomkt" in params:
+        assert not any(c.startswith(("mkt_", "mktmove_")) for c in fcols), "GBM v2 sans marché : aucune cote en entrée"
     data = build_dataset(m, params, feats[fcols])
     out = run_models(data, list(seasons), params, fcols)
     log.info("predict_walk_forward : %d matchs, saisons %s", len(out), list(seasons))

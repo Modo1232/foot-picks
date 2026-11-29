@@ -67,6 +67,7 @@ GBM_FIRST = "1718"  # 1re saison GBM prédite : entraînée sur 1516, calibrée 
 GBM_CONFIG = {"seed": 0, "num_threads": 4}  # hyperparamètres : valeurs par défaut de GBMConfig (non réglés)
 BLEND_SOURCES = ("dc_", "gbm_", "pin_")
 MK3 = ["1x2", "ou25", "btts"]
+V2_MARKER = "# ===== v2 ====="  # début de la section v2 de params.yaml (écrite par tuning_v2)
 
 
 def load_dev_matches() -> pd.DataFrame:
@@ -336,7 +337,11 @@ def final(m: pd.DataFrame, best_dc: dict[str, Any], variants: dict[str, Any], ab
         f"# Variante retenue : {key} ; groupes de features écartés : "
         f"{[r['groupe'] for r in abl['rows'] if not r['garde']]}\n"
     )
-    PARAMS_PATH.write_text(header + yaml.safe_dump(params, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    text = header + yaml.safe_dump(params, sort_keys=False, allow_unicode=True)
+    old = PARAMS_PATH.read_text(encoding="utf-8") if PARAMS_PATH.exists() else ""
+    if V2_MARKER in old:  # la section v2 (footpicks.models.tuning_v2) est conservée telle quelle
+        text += "\n" + old[old.index(V2_MARKER):]
+    PARAMS_PATH.write_text(text, encoding="utf-8")
     log.info("params.yaml écrit : %s", params)
     return {"params": params, "metrics": metrics, "variant": key}
 
