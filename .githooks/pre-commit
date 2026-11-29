@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse tout commit contenant une clé d'API non vide. Activation : git config core.hooksPath .githooks
+exec python scripts/check_secrets.py --staged
