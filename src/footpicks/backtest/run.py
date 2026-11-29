@@ -172,10 +172,11 @@ def summary_text(res: dict[str, Any]) -> str:
         L.append(f"À plat (mélange, FR simulée) : {f['n']} paris, ROI {_pct(f['roi'])} [IC95 {_pct(f['ci_lo'])} ; {_pct(f['ci_hi'])}], CLV {_pct(f['clv_mean'], 2)}")
     else:
         L.append("À plat (mélange, FR simulée) : 0 pari")
-    L.append(f"Toutes les variantes ({res['n_variants']}, p unilatérale bootstrap, Holm) :")
-    for k, v in res["variants"].items():
-        mt = v["metrics"]
-        L.append(f"  {k:<28} n={mt['n']:>5} ROI {_pct(mt['roi']):>9} p={mt['p_value']:.3f} Holm={mt['p_holm']:.3f}")
+    L.append(f"Toutes les variantes ({res['n_variants']} ; p unilatérale bootstrap brute/Holm) :")
+    items = [f"{k:<22} n={v['metrics']['n']:>5} ROI {_pct(v['metrics']['roi']):>8} p={v['metrics']['p_value']:.2f}/{v['metrics']['p_holm']:.2f}"
+             for k, v in res["variants"].items()]
+    for i in range(0, len(items), 2):
+        L.append("  " + " | ".join(items[i:i + 2]))
     sig = [k for k, v in res["variants"].items() if v["metrics"]["p_holm"] < 0.05]
     L.append(f"Repère : parieur aléatoire à 6,5 % de marge ≈ {100*RANDOM_BETTOR_ROI:.0f} %. Variantes significatives après Holm : {len(sig)}")
     for lab, per in res.get("periods", {}).items():
@@ -183,7 +184,8 @@ def summary_text(res: dict[str, Any]) -> str:
         fa = per["variants"].get("blend_|fr_avg|regles", {})
         L.append(f"  {lab} : principale n={pp['n']} ROI {_pct(pp['roi'])} CLV {_pct(pp['clv_mean'], 2)} ; repli moyenne n={fa.get('n', 0)} ROI {_pct(fa.get('roi', float('nan')))}")
     L.append("ARGENT RÉEL : NON (go/no-go = ≥150 propositions EN DIRECT, CLV moy. > +1 %, borne basse IC95 ROI > 0)")
-    return "\n".join(L[:29])
+    assert len(L) < 30, "résumé trop long"
+    return "\n".join(L)
 
 
 # --------------------------------------------------------------------------- journal holdout

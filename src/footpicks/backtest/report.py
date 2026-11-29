@@ -400,11 +400,10 @@ def build_report(out_dir: Path, report_path: Path, config: dict[str, Any]) -> Pa
         "<li>Variantes pré-enregistrées : modèle {mélange, Dixon-Coles, GBM} × cotes {FR simulée, Bet365 réelle} × mises {règles, à plat} = 12 (+ 6 « repli moyenne » en holdout). "
         "Variante principale pré-désignée : mélange + FR simulée + règles complètes ; résultat principal = holdout 2526.</li></ul>",
     ]
-    if val:
     if hold:
         parts.append(phase_section(hold, "Holdout 2526 (résultat principal, lancé une seule fois)", "Saison gardée de côté, lancée une seule fois après écriture et test du code, paramètres figés ; voir <code>docs/rapports/holdout_run.log</code>."))
     else:
-        parts.append("<h2>Holdout 2526 (résultat principal)</h2><p><b>Pas encore lancé</b> : en attente du feu vert du chef de projet (repli de l'entrée marché 1X2 du modèle à figer avant l'ouverture de 2526).</p>")
+        parts.append("<h2>Holdout 2526 (résultat principal)</h2><p><b>Pas encore lancé.</b></p>")
     if val:
         parts.append(phase_section(val, "Validation 2223-2425 — OPTIMISTE (données ayant servi aux choix)",
                                    "Ces saisons ont servi à choisir la variante de modèle et les groupes de features (ablation) : les résultats sont biaisés en faveur du modèle et ne permettent pas de conclure à un avantage. Aucun paramètre du backtest (seuils, marge, mises) n'a été réglé dessus."))

@@ -1,0 +1,102 @@
+LANCEMENT 2026-11-29T19:20:41+00:00
+  git : e2a646aed50b601a0a0ae07a2713d202eef80d94 (+ modifications non commitées)
+  sha256 combiné des sources : b56d930c0c45a770836928721425c4740e1d51fa532d578a17f73e92da601c86
+  forcé : non
+  commande : /home/user/SCRIPT-PYTHON-NETTOYAGE/foot-picks/src/footpicks/backtest/run.py --phase holdout
+  sha256 e6a463b609e8bfc25fb902409132ba30df7333638172f02da55780a737fc7120  config.yaml
+  sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  src/footpicks/__init__.py
+  sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  src/footpicks/backtest/__init__.py
+  sha256 e13bb1b9e79a7ab3b4753e6efb3910d5c7163aa37a6cb5b93255faa6042822c2  src/footpicks/backtest/engine.py
+  sha256 300292983eb06cef8f81770c3aab8c6b19d8357587a54c39496f502341e331f7  src/footpicks/backtest/metrics.py
+  sha256 494d39988d69cacffb08833f61a4574b368379ae483815dc847b7544ab4b4e52  src/footpicks/backtest/report.py
+  sha256 11aa01ef70ff9eac94b33f78cf89d350bc93364d911d95e19742be6a2012f3d2  src/footpicks/backtest/run.py
+  sha256 32985765a61dca7eaa2f7494ecf721110fad6dcd3e95ff47db89a8b88a1e4fd8  src/footpicks/backtest/staking.py
+  sha256 f79b9cd60d68af77b13d3e1b28ae4bc50d114ac3defdf8e68d3dd09d05decc6e  src/footpicks/config.py
+  sha256 b326ed719eafca4e3e80d02d1c2ed073479dde5f28df5e19790e2be197551898  src/footpicks/data/__init__.py
+  sha256 554ee6778ea3fb277824b930bb0065bca4c3d8b776f7436f2f8a2f7695204db9  src/footpicks/data/build.py
+  sha256 8fa487086adbb228a9475154a60e45a0c4c71c1d5241041f18e2ffebb2e4d8da  src/footpicks/data/db.py
+  sha256 16d862dec4bc667dd7d9ff0f0bc745f58f946f668edba502c1dd1b2f1dd0b845  src/footpicks/data/football_data.py
+  sha256 3e75f96610c82629be517392ca4e44925964df8b32ebe7a536c642cfbe41f0a6  src/footpicks/data/http.py
+  sha256 3766dd2bd8107e56e1128e2ecb4ca65ccc38a6991703dd1ec378d5abb9350653  src/footpicks/data/leagues.py
+  sha256 91311cdffd85969ca4473cfd08ce61124aeb875e5cfe9eca101f4ea3242cde45  src/footpicks/data/quality.py
+  sha256 9b339ae6354539d37b30d05c3787574e845dff9b8d70d7d480f3491b2d060a1b  src/footpicks/data/team_aliases.csv
+  sha256 3fa7b3542e2b062c774d5f8c9e09044921595a6daede5a1524b8a64f1b12f749  src/footpicks/data/team_names.py
+  sha256 c93daa820b010180349edc10a43e845f0e07b5db95b7a09139321fa9c590174a  src/footpicks/data/understat.py
+  sha256 fd2e46de0d3ab7a33da3736a936ae4e3f1b3e30eb560a799936be44614daa67a  src/footpicks/features/__init__.py
+  sha256 ba4c63029abc6e2facdb8bfd2e36e8ea0fe2d3fffe7b5d94ebb5d1735a5c955a  src/footpicks/features/_common.py
+  sha256 100c78362dd13fa578fadd4df2d7c115902d060cca51e22a34f8f740442867af  src/footpicks/features/context.py
+  sha256 0c74ecf97163f56b56e328c4d26f58fad043984fd58dda0bed970755faf0aff5  src/footpicks/features/form.py
+  sha256 336b227afd251907ad1fa23b256448067a8c19ddbe9f7f3b81b230e67b300bb4  src/footpicks/features/home_away.py
+  sha256 d48ce536f3fcd23450c3516a580891a9dd58d82b71e736622ca3ae53c7d4a2de  src/footpicks/features/league.py
+  sha256 383d4667ea9e0cd135a9522075d76797b0a8a31ec51944e5dce81d24517d86aa  src/footpicks/features/market.py
+  sha256 8b996b5498ef6208a4441f90e73693d1f92c6684f584337e93241ef9466c1bc3  src/footpicks/features/promoted.py
+  sha256 5a62680b8e60564874b15e96ba204804bc1c94ca4f325cd98778fd45520b164d  src/footpicks/features/rest.py
+  sha256 3eda54007bed5c106de78c2a091aa167ecf2754e694eb4de49e54e7e0ae79ec7  src/footpicks/features/stadiums.csv
+  sha256 4dba5f96cf6b2555196ea8d4a465229a69def2766ab162a0d039d49cac85b16f  src/footpicks/markets.py
+  sha256 e368b24c309f494cf4b29e4dc7aaac71230355dac2f5bc84e07c6224dc790d52  src/footpicks/models/__init__.py
+  sha256 758f06d9286e863f1475dbb1268dfab29d4ca8eceaa9fb117c0d8327cdc24274  src/footpicks/models/blend.py
+  sha256 420ea21116cc038a4dd93e4d7adf519f0715fd6a55b74407a48963267ac34a50  src/footpicks/models/common.py
+  sha256 c333782c4f4bf3171e5e1304d7fda4ebe303f735d750d238943b08b7e31638e0  src/footpicks/models/dixon_coles.py
+  sha256 d31bbcdc75042d5959d53b6b2567f5fdff9116168c3485a212a912094d72eaea  src/footpicks/models/gbm.py
+  sha256 e899102469f3e294e86ae554380d43f80abd3b77b7c93209fa3ab9477345e03d  src/footpicks/models/params.yaml
+  sha256 cdcfe2ecbe7700933b2f51a65d19798e074b68a76ecc88c13edd0960c91254fc  src/footpicks/models/pipeline.py
+  sha256 f19cca82994b9eb7047166af6aea13374fe24dcf4698a8e6fceb0033407dd442  src/footpicks/models/tuning.py
+  sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  src/footpicks/picks/__init__.py
+FIN 2026-11-29T19:21:06+00:00
+  résultats : /home/user/SCRIPT-PYTHON-NETTOYAGE/foot-picks/data/backtest/results_holdout.pkl
+  === foot-picks BACKTEST — phase holdout [RÉSULTAT PRINCIPAL] (2526, 1752 matchs) — aucun pari placé ===
+  Log loss 1X2 (n=898) : Mélange 0.9599, Dixon-Coles 0.9849, GBM 0.9616, Pinnacle ouverture 0.9628, Pinnacle clôture 0.9641
+  Log loss O/U (n=889) : Mélange 0.6811, Dixon-Coles 0.6899, GBM 0.6854, Pinnacle ouverture 0.6807, Pinnacle clôture 0.6775
+  Log loss BTTS (n=1752) : Mélange 0.6844, Dixon-Coles 0.6893, GBM 0.6840
+  PRINCIPALE (mélange + cotes FR simulées + règles) : 60 propositions (54 simples, 6 combinés) sur 41 jours
+    ROI +14.3 % [IC95 -13.7 % ; +37.6 %], p=0.143 (Holm 1.000), réussite 45.0 %, cote moy. 2.72
+    bankroll 100 € -> 102.64 €, drawdown max 2.42 €, CLV moy. -6.49 % (15 % > 0)
+  À plat (mélange, FR simulée) : 85 paris, ROI -6.5 % [IC95 -32.7 % ; +20.8 %], CLV -5.37 %
+  Toutes les variantes (18, p unilatérale bootstrap, Holm) :
+    blend_|fr_sim|regles         n=   60 ROI   +14.3 % p=0.143 Holm=1.000
+    blend_|fr_sim|plat           n=   85 ROI    -6.5 % p=0.690 Holm=1.000
+    dc_|fr_sim|regles            n=   67 ROI   -46.4 % p=0.967 Holm=1.000
+    dc_|fr_sim|plat              n= 1869 ROI   -13.4 % p=1.000 Holm=1.000
+    gbm_|fr_sim|regles           n=  168 ROI    +8.5 % p=0.249 Holm=1.000
+    gbm_|fr_sim|plat             n= 1093 ROI    -8.1 % p=0.942 Holm=1.000
+    blend_|b365|regles           n=  243 ROI    +6.9 % p=0.220 Holm=1.000
+    blend_|b365|plat             n=  646 ROI    +3.7 % p=0.267 Holm=1.000
+    dc_|b365|regles              n=   65 ROI   -48.5 % p=0.976 Holm=1.000
+    dc_|b365|plat                n= 3002 ROI    -9.7 % p=1.000 Holm=1.000
+    gbm_|b365|regles             n=  337 ROI    +6.3 % p=0.211 Holm=1.000
+    gbm_|b365|plat               n= 2328 ROI    -3.8 % p=0.890 Holm=1.000
+    blend_|fr_avg|regles         n=  172 ROI    +5.0 % p=0.286 Holm=1.000
+    blend_|fr_avg|plat           n=  318 ROI    -0.3 % p=0.520 Holm=1.000
+    dc_|fr_avg|regles            n=  134 ROI   -24.3 % p=0.939 Holm=1.000
+    dc_|fr_avg|plat              n= 3392 ROI   -12.3 % p=1.000 Holm=1.000
+    gbm_|fr_avg|regles           n=  328 ROI    -6.1 % p=0.802 Holm=1.000
+    gbm_|fr_avg|plat             n= 2156 ROI    -7.0 % p=0.978 Holm=1.000
+  Repère : parieur aléatoire à 6,5 % de marge ≈ -6 %. Variantes significatives après Holm : 0
+    août-déc 2025 (Pinnacle présent) : principale n=52 ROI +19.1 % CLV -5.16 % ; repli moyenne n=93 ROI +8.2 %
+RÉÉDITION 2026-11-29T19:21:25+00:00
+  résumé texte et HTML régénérés depuis results_holdout.pkl (aucun recalcul, aucun paramètre modifié) :
+  le résumé imprimé au lancement était tronqué à 29 lignes (lignes janv-mai 2026 et ARGENT RÉEL coupées) ; mise en forme compactée dans run.summary_text
+  === foot-picks BACKTEST — phase holdout [RÉSULTAT PRINCIPAL] (2526, 1752 matchs) — aucun pari placé ===
+  Log loss 1X2 (n=898) : Mélange 0.9599, Dixon-Coles 0.9849, GBM 0.9616, Pinnacle ouverture 0.9628, Pinnacle clôture 0.9641
+  Log loss O/U (n=889) : Mélange 0.6811, Dixon-Coles 0.6899, GBM 0.6854, Pinnacle ouverture 0.6807, Pinnacle clôture 0.6775
+  Log loss BTTS (n=1752) : Mélange 0.6844, Dixon-Coles 0.6893, GBM 0.6840
+  PRINCIPALE (mélange + cotes FR simulées + règles) : 60 propositions (54 simples, 6 combinés) sur 41 jours
+    ROI +14.3 % [IC95 -13.7 % ; +37.6 %], p=0.143 (Holm 1.000), réussite 45.0 %, cote moy. 2.72
+    bankroll 100 € -> 102.64 €, drawdown max 2.42 €, CLV moy. -6.49 % (15 % > 0)
+  À plat (mélange, FR simulée) : 85 paris, ROI -6.5 % [IC95 -32.7 % ; +20.8 %], CLV -5.37 %
+  Toutes les variantes (18 ; p unilatérale bootstrap brute/Holm) :
+    blend_|fr_sim|regles   n=   60 ROI  +14.3 % p=0.14/1.00 | blend_|fr_sim|plat     n=   85 ROI   -6.5 % p=0.69/1.00
+    dc_|fr_sim|regles      n=   67 ROI  -46.4 % p=0.97/1.00 | dc_|fr_sim|plat        n= 1869 ROI  -13.4 % p=1.00/1.00
+    gbm_|fr_sim|regles     n=  168 ROI   +8.5 % p=0.25/1.00 | gbm_|fr_sim|plat       n= 1093 ROI   -8.1 % p=0.94/1.00
+    blend_|b365|regles     n=  243 ROI   +6.9 % p=0.22/1.00 | blend_|b365|plat       n=  646 ROI   +3.7 % p=0.27/1.00
+    dc_|b365|regles        n=   65 ROI  -48.5 % p=0.98/1.00 | dc_|b365|plat          n= 3002 ROI   -9.7 % p=1.00/1.00
+    gbm_|b365|regles       n=  337 ROI   +6.3 % p=0.21/1.00 | gbm_|b365|plat         n= 2328 ROI   -3.8 % p=0.89/1.00
+    blend_|fr_avg|regles   n=  172 ROI   +5.0 % p=0.29/1.00 | blend_|fr_avg|plat     n=  318 ROI   -0.3 % p=0.52/1.00
+    dc_|fr_avg|regles      n=  134 ROI  -24.3 % p=0.94/1.00 | dc_|fr_avg|plat        n= 3392 ROI  -12.3 % p=1.00/1.00
+    gbm_|fr_avg|regles     n=  328 ROI   -6.1 % p=0.80/1.00 | gbm_|fr_avg|plat       n= 2156 ROI   -7.0 % p=0.98/1.00
+  Repère : parieur aléatoire à 6,5 % de marge ≈ -6 %. Variantes significatives après Holm : 0
+    août-déc 2025 (Pinnacle présent) : principale n=52 ROI +19.1 % CLV -5.16 % ; repli moyenne n=93 ROI +8.2 %
+    janv-mai 2026 (Pinnacle absent) : principale n=8 ROI -70.9 % CLV -15.12 % ; repli moyenne n=79 ROI +0.7 %
+  ARGENT RÉEL : NON (go/no-go = ≥150 propositions EN DIRECT, CLV moy. > +1 %, borne basse IC95 ROI > 0)
+NOTE 2026-11-29T19:21:55+00:00
+  après RÉÉDITION, seul src/footpicks/backtest/run.py (summary_text, mise en forme) a changé : sha256 e87fda020d0b35f9bd84aa81f43c602330cbc1a3e90508b30f6ecbcfd3bfb587
