@@ -1,7 +1,7 @@
 """Groupe ``ha_`` : forces attaque/défense séparées domicile / extérieur et avantage du terrain propre.
 
 Pour chaque équipe, on prend ses ``HA_WINDOW`` derniers matchs à domicile (resp. à l'extérieur)
-joués avant la date du match (toutes saisons confondues, même championnat ou non), et on rétrécit
+dont le résultat est connu au relevé des cotes du match (toutes saisons confondues, même championnat ou non), et on rétrécit
 la moyenne vers la moyenne du championnat (``lg_``, 365 j passés) :
 
     force = (somme + k × moyenne_championnat) / (n + k)      (poids n / (n + k) sur l'équipe)
@@ -42,9 +42,9 @@ _STATS = ["gf", "ga", "xgf", "xga"]
 
 
 def _venue_stats(tm: pd.DataFrame, df: pd.DataFrame, side: str, at_home: bool) -> pd.DataFrame:
-    ev = tm.loc[tm["played"] > 0, ["team", "is_home", "dt"] + _STATS]
+    ev = tm.loc[tm["played"] > 0, ["team", "is_home", "avail"] + _STATS]
     q = side_queries(df, side, is_home=at_home)
-    return asof_window(ev, q, ["team", "is_home"], _STATS, window=HA_WINDOW)
+    return asof_window(ev, q, ["team", "is_home"], _STATS, window=HA_WINDOW, event_time="avail", query_time="cut")
 
 
 def compute(df: pd.DataFrame, tm: pd.DataFrame, lgm: pd.DataFrame) -> pd.DataFrame:

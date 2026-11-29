@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from footpicks.clock import info_cutoff, result_time
 from footpicks.models.blend import walk_forward_blend
 from footpicks.models.common import PROB_COLS, market_probs, season_key
 from footpicks.models.dixon_coles import walk_forward_dc
@@ -37,9 +38,19 @@ def _resolve_params(config: dict[str, Any] | None) -> dict[str, Any]:
     return load_params()
 
 
+def info_clock(params: dict[str, Any]) -> str:
+    """Horloge de l'information : "snapshot" (relevé des cotes, v1.1, défaut) ou "date" (v1)."""
+    mode = str(params.get("info_clock", "snapshot"))
+    if mode not in ("snapshot", "date"):
+        raise ValueError(f"info_clock inconnu : {mode!r}")
+    return mode
+
+
 def dc_kwargs(params: dict[str, Any]) -> dict[str, Any]:
     keys = ["refit_every_days", "xi", "w_xg", "l2", "new_team_offset", "max_history_days", "min_train_matches"]
-    return {k: params["dc"][k] for k in keys if k in params["dc"]}
+    out = {k: params["dc"][k] for k in keys if k in params["dc"]}
+    out["mode"] = info_clock(params)
+    return out
 
 
 def select_feature_cols(features: pd.DataFrame, groups: dict[str, list[str]] | None, keep: list[str] | str | None) -> list[str]:
@@ -59,14 +70,16 @@ def build_dataset(
     dc: pd.DataFrame | None = None,
     n_jobs: int = 4,
 ) -> pd.DataFrame:
-    """Une ligne par match : méta + features + probas DC walk-forward + Pinnacle ouverture sans marge (pin_)."""
+    """Une ligne par match : méta (dont ``result_time`` / ``info_cutoff``, cf. footpicks.clock) + features
+    + probas DC walk-forward + Pinnacle ouverture sans marge (pin_)."""
     m = matches.copy()
     m["season"] = m["season"].astype(str)
     if dc is None:
         dc = walk_forward_dc(m, n_jobs=n_jobs, **dc_kwargs(params))
     base = m.set_index("match_id", drop=False)
     pin = market_probs(base, fallback_avg=True).add_prefix("pin_")  # Pinnacle, sinon moyenne (1X2 et O/U)
-    parts = [base[[c for c in META_COLS if c in base.columns]], dc.reindex(base.index), pin]
+    clock = pd.DataFrame({"result_time": result_time(base), "info_cutoff": info_cutoff(base)}, index=base.index)
+    parts = [base[[c for c in META_COLS if c in base.columns]], clock, dc.reindex(base.index), pin]
     if features is not None:
         f = features.reindex(base.index)
         f = f[[c for c in f.columns if c not in set(META_COLS) and not c.startswith(("dc_", "gbm_", "blend_", "pin_"))]]
@@ -112,8 +125,9 @@ def predict_walk_forward(
     """Probabilités walk-forward des saisons demandées, indexées par match_id.
 
     Colonnes : dc_/gbm_/blend_ × p_h p_d p_a p_o25 p_u25 p_btts_y p_btts_n. Chaque prédiction
-    n'utilise que des données antérieures (DC : matchs de date strictement antérieure ; GBM :
-    saisons <= S-2 + calibration S-1 ; mélange : saisons < S). Paramètres figés : params.yaml
+    n'utilise que des matchs TERMINÉS avant son ``info_cutoff`` (relevé de ses cotes d'ouverture,
+    footpicks.clock ; features et DC ré-ajusté à chaque relevé ; GBM : saisons <= S-2 + calibration
+    S-1 ; mélange : saisons < S ; assertions à l'appui). ``params["info_clock"] = "date"`` : règle v1. Paramètres figés : params.yaml
     (ou `config` s'il contient les clés dc/gbm/blend). Seuls les matchs des saisons <= max(seasons)
     sont utilisés.
     """
@@ -123,9 +137,11 @@ def predict_walk_forward(
     smax = max(season_key(s) for s in seasons)
     m = m[m["season"].map(season_key) <= smax]
     if build_features is None:
+        from functools import partial
+
         from footpicks.features import build_features as bf  # type: ignore[attr-defined]
 
-        build_features = bf
+        build_features = partial(bf, mode=info_clock(params))
     if feature_groups is None:
         try:
             from footpicks.features import FEATURE_GROUPS  # type: ignore[attr-defined]

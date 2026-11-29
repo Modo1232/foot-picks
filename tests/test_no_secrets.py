@@ -34,3 +34,8 @@ def test_env_is_gitignored():
 
 def test_ignores_code_assignments():
     assert cs.scan_text("KEYS = {\nAPI_KEY = get_key('X')\n") == []
+
+
+def test_ignores_variable_name_references():
+    assert cs.scan_text('KEY_NAME = "API_FOOTBALL_KEY"\n') == []
+    assert cs.scan_text("ODDS_API_KEY=fake0fake1fake2\n") != []

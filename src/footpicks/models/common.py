@@ -44,6 +44,13 @@ def filter_dev(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def assert_known_before(used: pd.DataFrame, pred: pd.DataFrame, where: str) -> None:
+    """Horloge v1.1 : tout match d'entraînement / calibration est terminé avant le 1er relevé prédit."""
+    if "result_time" in used.columns and "info_cutoff" in pred.columns and len(used) and len(pred):
+        last, first = pd.to_datetime(used["result_time"]).max(), pd.to_datetime(pred["info_cutoff"]).min()
+        assert last < first, f"{where} : résultat connu à {last} >= cutoff {first}"
+
+
 def outcome_targets(df: pd.DataFrame) -> pd.DataFrame:
     """Cibles : y_1x2 (0=H,1=D,2=A), y_o25 (1 si > 2,5 buts), y_btts (1 si les deux marquent)."""
     hg = df["fthg"].to_numpy(dtype=float)

@@ -1,7 +1,7 @@
 """Groupe ``form_`` : forme récente (tous lieux confondus).
 
 Pour chaque équipe : moyennes par match des buts pour/contre, xG pour/contre et points sur les 5 et
-10 derniers matchs joués avant la date du match, et moyenne exponentielle pondérée par le temps
+10 derniers matchs dont le résultat est connu au relevé des cotes du match (``footpicks.clock``), et moyenne exponentielle pondérée par le temps
 (poids 2^(-Δjours / FORM_HALF_LIFE_DAYS)). La fenêtre traverse les fins de saison ; la pause estivale
 fait naturellement décroître les poids de la moyenne exponentielle.
 """
@@ -29,14 +29,14 @@ COLUMNS = columns()
 
 
 def compute(df: pd.DataFrame, tm: pd.DataFrame, half_life_days: float = FORM_HALF_LIFE_DAYS) -> pd.DataFrame:
-    ev = tm.loc[tm["played"] > 0, ["team", "dt"] + _STATS]
+    ev = tm.loc[tm["played"] > 0, ["team", "avail"] + _STATS]
     out = pd.DataFrame(index=df.index)
     for side in ("home", "away"):
         q = side_queries(df, side)
         specs: list[tuple[str, dict]] = [(f"l{w}", {"window": w}) for w in WINDOWS]
         specs.append(("ewm", {"ewm_half_life": half_life_days}))
         for tag, kw in specs:
-            st = asof_window(ev, q, ["team"], _STATS, **kw)
+            st = asof_window(ev, q, ["team"], _STATS, event_time="avail", query_time="cut", **kw)
             for s in _STATS:
                 out[f"form_{side}_{s}_{tag}"] = ratio(st[s], st[f"{s}_n"])
     return out[COLUMNS]

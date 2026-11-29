@@ -1,7 +1,8 @@
 """Groupe ``lg_`` : tendances du championnat sur une fenêtre glissante passée.
 
-Fenêtre : matchs du même championnat joués dans les ``LEAGUE_WINDOW_DAYS`` jours précédant la date
-du match, date du match EXCLUE (intervalle [d - 365 j, d[). Moins de ``MIN_MATCHES`` matchs -> NaN.
+Fenêtre : matchs du même championnat dont le résultat est connu dans les ``LEAGUE_WINDOW_DAYS`` jours
+précédant l'instant de la requête c (intervalle [c - 365 j, c[ sur ``avail``) ; c = relevé des cotes
+du match en mode ``snapshot``, date du match en mode ``date``. Moins de ``MIN_MATCHES`` matchs -> NaN.
 Fournit aussi (non exportées) les moyennes utilisées comme a priori par ``ha_`` et ``promo_``.
 """
 from __future__ import annotations
@@ -26,7 +27,7 @@ def league_means(df: pd.DataFrame, window_days: int = LEAGUE_WINDOW_DAYS) -> pd.
     ok = (hg.notna() & ag.notna()).astype(float)
     xok = (df["home_xg"].notna() & df["away_xg"].notna()).astype(float)
     ev = pd.DataFrame({
-        "league": df["league"], "dt": df["dt"], "n": ok,
+        "league": df["league"], "dt": df["avail"], "n": ok,
         "hg": hg.fillna(0.0) * ok, "ag": ag.fillna(0.0) * ok,
         "draw": ((hg == ag) & (ok > 0)).astype(float), "hwin": ((hg > ag) & (ok > 0)).astype(float),
         "o25": ((hg + ag) > 2.5).astype(float) * ok, "btts": ((hg > 0) & (ag > 0)).astype(float) * ok,
@@ -38,9 +39,9 @@ def league_means(df: pd.DataFrame, window_days: int = LEAGUE_WINDOW_DAYS) -> pd.
         e = ev.loc[idx].groupby("dt")[vals].sum().sort_index()
         dates = e.index.to_numpy()
         cum = np.vstack([np.zeros(len(vals)), np.cumsum(e.to_numpy(), axis=0)])  # cum[i] = somme dates[:i]
-        qd = df.loc[idx, "dt"].to_numpy()
-        hi = np.searchsorted(dates, qd, side="left")  # dates < d
-        lo = np.searchsorted(dates, qd - np.timedelta64(window_days, "D"), side="left")  # dates < d - w
+        qd = df.loc[idx, "cut"].to_numpy()
+        hi = np.searchsorted(dates, qd, side="left")  # résultats connus < c
+        lo = np.searchsorted(dates, qd - np.timedelta64(window_days, "D"), side="left")  # connus < c - w
         out.loc[idx, :] = cum[hi] - cum[lo]
     n = out["_s_n"].to_numpy(dtype=float)
     nx = out["_s_nx"].to_numpy(dtype=float)

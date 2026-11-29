@@ -76,13 +76,13 @@ def compute(df: pd.DataFrame, tm: pd.DataFrame, lgm: pd.DataFrame) -> pd.DataFra
     key = df[["league", "season"]].merge(hist, on=["league", "season"], how="left")
     lg_team_g = ((lgm["_lg_hg"] + lgm["_lg_ag"]) / 2).to_numpy()
     lg_team_xg = ((lgm["_lg_hxg"] + lgm["_lg_axg"]) / 2).to_numpy()
-    ev = tm.loc[tm["played"] > 0, ["team", "league", "season", "dt"] + _STATS]
+    ev = tm.loc[tm["played"] > 0, ["team", "league", "season", "avail"] + _STATS]
     out = pd.DataFrame(index=df.index)
     for side in ("home", "away"):
         q = side_queries(df, side)
         f = q[["league", "season", "team"]].merge(flags, on=["league", "season", "team"], how="left")["promoted"]
         is_p = (f == 1.0).to_numpy()
-        st = asof_window(ev, q, ["team", "league", "season"], _STATS)
+        st = asof_window(ev, q, ["team", "league", "season"], _STATS, event_time="avail", query_time="cut")
         out[f"promo_{side}_promoted"] = f.to_numpy(dtype=float)
         for stat, name, k, lg in (("gf", "att_g", K_GOALS, lg_team_g), ("ga", "def_g", K_GOALS, lg_team_g),
                                   ("xgf", "att_xg", K_XG, lg_team_xg), ("xga", "def_xg", K_XG, lg_team_xg)):

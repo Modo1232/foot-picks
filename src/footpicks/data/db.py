@@ -48,6 +48,31 @@ def default_db_path() -> Path:
     return path_of("db")
 
 
+REBUILT_TABLES = {"matches", "team_names"}
+
+
+def _copy_other_tables(con: sqlite3.Connection, old_path: Path) -> None:
+    """Recopie dans la nouvelle base les tables alimentées hors build (api_usage, af_*, odds_snapshots…)."""
+    con.commit()  # ATTACH est interdit dans une transaction ouverte
+    con.execute("ATTACH DATABASE ? AS old", (str(old_path),))
+    try:
+        objs = con.execute(
+            "SELECT type, name, sql FROM old.sqlite_master WHERE sql IS NOT NULL AND type IN ('table', 'index') "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY type DESC").fetchall()
+        for typ, name, sql in objs:
+            tbl = name if typ == "table" else con.execute(
+                "SELECT tbl_name FROM old.sqlite_master WHERE name = ?", (name,)).fetchone()[0]
+            if tbl in REBUILT_TABLES:
+                continue
+            con.execute(sql)
+            if typ == "table":
+                con.execute(f'INSERT INTO main."{name}" SELECT * FROM old."{name}"')
+                log.info("table %s conservée", name)
+        con.commit()
+    finally:
+        con.execute("DETACH DATABASE old")
+
+
 def write_db(matches: pd.DataFrame, team_names: pd.DataFrame, db_path: Path | None = None) -> Path:
     """(Re)crée les tables `matches` et `team_names` (idempotent : fichier temporaire puis remplacement)."""
     db_path = Path(db_path or default_db_path())
@@ -76,6 +101,8 @@ def write_db(matches: pd.DataFrame, team_names: pd.DataFrame, db_path: Path | No
             "INSERT INTO team_names (source, source_name, canonical) VALUES (?, ?, ?)",
             team_names[["source", "source_name", "canonical"]].drop_duplicates().itertuples(index=False, name=None),
         )
+        if db_path.exists():
+            _copy_other_tables(con, db_path)
     con.close()
     tmp.replace(db_path)
     log.info("base écrite : %s (%d matchs, %d noms)", db_path, len(df), len(team_names))

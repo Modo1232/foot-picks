@@ -1,7 +1,7 @@
 """Groupe ``ctx_`` : classement pré-match, enjeu, derby.
 
-Classement : calculé dans chaque (championnat, saison) à partir des seuls matchs de dates
-STRICTEMENT antérieures (points, différence de buts, buts marqués ; départage dans cet ordre).
+Classement : calculé dans chaque (championnat, saison) à partir des seuls matchs dont le résultat est
+connu au relevé des cotes du match (``footpicks.clock`` ; mode ``date`` : dates strictement antérieures) (points, différence de buts, buts marqués ; départage dans cet ordre).
 Le rang est calculé parmi les clubs déjà apparus au calendrier à cette date (évite de dépendre des
 matchs futurs en début de saison). Nombre de clubs : table statique ``n_teams_for``.
 
@@ -62,13 +62,30 @@ COLUMNS = [f"ctx_{s}_{c}" for s in ("home", "away") for c in _SIDE_COLS] + [
     "ctx_rank_diff", "ctx_pts_diff", "ctx_derby", "ctx_season_progress"]
 
 
-def _standings_one(tm: pd.DataFrame, n_teams: int) -> pd.DataFrame:
-    """États pré-match (dates × équipes) pour un (championnat, saison), en format long (dt, team)."""
-    agg = tm.groupby(["dt", "team"])[["pts", "gd", "gf", "played"]].sum(min_count=0)
+def _standings_one(tm: pd.DataFrame, n_teams: int, cut_of_date: pd.Series | None = None) -> pd.DataFrame:
+    """États pré-match (dates × équipes) pour un (championnat, saison), en format long (dt, team).
+
+    L'état d'une date d agrège les résultats connus (``avail``) STRICTEMENT avant ``cut_of_date[d]``
+    (relevé des cotes en mode snapshot ; d lui-même en mode date ou si None). Le calendrier (équipes apparues
+    à une date <= d) reste une information pré-match.
+    """
+    vals = ["pts", "gd", "gf", "played"]
+    agg = tm.groupby(["dt", "team"])[vals].sum(min_count=0)
     appear = agg["played"].unstack("team").sort_index().notna()  # (date, équipe) au calendrier
-    wide = {c: agg[c].unstack("team").sort_index().fillna(0.0) for c in agg.columns}
     seen = appear.cumsum(axis=0) > 0  # équipe apparue au calendrier à une date ≤ d
-    st = {c: w.cumsum(axis=0).shift(1).fillna(0.0).where(seen) for c, w in wide.items()}  # état AVANT la date d
+    dates, teams = appear.index, appear.columns
+    if "avail" not in tm.columns:
+        tm = tm.assign(avail=tm["dt"])
+    if cut_of_date is None:
+        cut_of_date = pd.Series(dates, index=dates)
+    ev = tm.groupby(["avail", "team"])[vals].sum(min_count=0)
+    times = np.sort(ev.index.get_level_values("avail").unique().to_numpy())
+    k = np.searchsorted(times, cut_of_date.reindex(dates).to_numpy(), side="left")  # résultats connus < cutoff
+    st = {}
+    for c in vals:
+        w = ev[c].unstack("team").reindex(index=times, columns=teams).fillna(0.0).to_numpy()
+        cum = np.vstack([np.zeros((1, len(teams))), np.cumsum(w, axis=0)])
+        st[c] = pd.DataFrame(cum[k], index=dates, columns=teams).where(seen)  # état AVANT le relevé
     pts = st["pts"].to_numpy()
     score = pts * 1e6 + (st["gd"].to_numpy() + 1000.0) * 1e3 + st["gf"].to_numpy()
     rank = pd.DataFrame(score).rank(axis=1, ascending=False, method="min").to_numpy()
@@ -110,9 +127,12 @@ def _standings_one(tm: pd.DataFrame, n_teams: int) -> pd.DataFrame:
 
 
 def compute(df: pd.DataFrame, tm: pd.DataFrame) -> pd.DataFrame:
+    cuts = df[["dt", "cut"]].drop_duplicates()
+    assert not cuts["dt"].duplicated().any(), "le cutoff doit ne dépendre que de la date"
+    cut_of_date = pd.Series(cuts["cut"].to_numpy(), index=pd.DatetimeIndex(cuts["dt"]))
     parts = []
     for (league, season), g in tm.groupby(["league", "season"], sort=False):
-        s = _standings_one(g, n_teams_for(str(league), str(season)))
+        s = _standings_one(g, n_teams_for(str(league), str(season)), cut_of_date)
         s["league"], s["season"] = league, season
         parts.append(s.reset_index())
     stand = pd.concat(parts, ignore_index=True)

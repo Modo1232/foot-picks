@@ -18,7 +18,7 @@ import pandas as pd
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 
-from footpicks.models.common import PROB_COLS, outcome_targets, season_key, to_logit, to_logits_multi
+from footpicks.models.common import PROB_COLS, assert_known_before, outcome_targets, season_key, to_logit, to_logits_multi
 
 log = logging.getLogger("footpicks.models.gbm")
 
@@ -39,6 +39,7 @@ class GBMConfig:
     valid_frac: float = 0.15
     calibration: str = "platt"  # "platt", "isotonic" ou "none"
     seed: int = 0
+    num_threads: int = 4  # fixé (params.yaml) : résultats reproductibles bit à bit
 
     def lgb_params(self, objective: str, num_class: int | None = None) -> dict:
         p = {
@@ -52,8 +53,10 @@ class GBMConfig:
             "lambda_l2": self.lambda_l2,
             "verbosity": -1,
             "seed": self.seed,
-            "num_threads": 4,
+            "num_threads": self.num_threads,
             "deterministic": True,
+            # sans ce réglage, LightGBM choisit col/row-wise selon une mesure de temps (non déterministe sous charge)
+            "force_col_wise": True,
         }
         if num_class:
             p["num_class"] = num_class
@@ -251,6 +254,7 @@ def walk_forward_gbm(
         calib = d[d["season"].astype(str) == cal_s]
         pred = d[d["season"].astype(str) == s]
         assert train["date"].max() < calib["date"].min() and calib["date"].max() < pred["date"].min()
+        assert_known_before(pd.concat([train, calib]), pred, f"GBM {s}")
         m = GBMModel(feature_cols, cfg, per_league).fit(train, calib)
         p = m.predict_proba(pred)
         p.index = pred["match_id"].to_numpy()

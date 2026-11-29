@@ -24,6 +24,7 @@ from scipy.optimize import minimize
 from scipy.stats import poisson
 from threadpoolctl import threadpool_limits
 
+from footpicks.clock import info_cutoff, result_time
 from footpicks.models.common import PROB_COLS, prev_season
 
 log = logging.getLogger("footpicks.models.dixon_coles")
@@ -286,10 +287,15 @@ def _walk_forward_league(
     new_team_offset: float,
     max_history_days: int,
     min_train_matches: int,
+    mode: str = "snapshot",
 ) -> pd.DataFrame:
     df = league_df.copy()
     df["_d"] = pd.to_datetime(df["date"]).dt.normalize()
     df = df.sort_values("_d")
+    if mode == "snapshot":
+        return _walk_forward_league_snapshot(df, xi, w_xg, l2, new_team_offset, max_history_days, min_train_matches)
+    if mode != "date":
+        raise ValueError(f"mode inconnu : {mode!r}")
     start = df["_d"].min()
     # début de bloc : start + k·refit_every_days (ne dépend que de la première date)
     block = ((df["_d"] - start).dt.days // refit_every_days).to_numpy()
@@ -324,6 +330,57 @@ def _walk_forward_league(
     return pd.concat(outs)
 
 
+def _new_teams(df: pd.DataFrame, season: str, train: pd.DataFrame, cache: dict[str, set[str]]) -> set[str]:
+    """Équipes de l'historique absentes de la saison précédente (promues) ; vide sans saison précédente."""
+    if season not in cache:
+        prev = df[df["season"].astype(str) == prev_season(season)]
+        cache[season] = (set(prev["home_team"]) | set(prev["away_team"])) if not prev.empty else set()
+    prev_teams = cache[season]
+    teams_train = set(train["home_team"]) | set(train["away_team"])
+    return (teams_train - prev_teams) if prev_teams else set()
+
+
+def _walk_forward_league_snapshot(
+    df: pd.DataFrame,
+    xi: float,
+    w_xg: float,
+    l2: float,
+    new_team_offset: float,
+    max_history_days: int,
+    min_train_matches: int,
+) -> pd.DataFrame:
+    """Horloge « relevé des cotes » : un ajustement par ``info_cutoff`` distinct (vendredi / mardi
+    12:00), sur les seuls matchs TERMINÉS avant ce cutoff (``result_time`` < cutoff), pondération
+    exp(-xi·Δt) à partir du cutoff. Les matchs du samedi ne servent donc pas au dimanche."""
+    df = df.copy()
+    df["_cut"] = info_cutoff(df).to_numpy()
+    df["_avail"] = result_time(df).to_numpy()
+    played = df.dropna(subset=["fthg", "ftag"])
+    model = DixonColes(xi=xi, w_xg=w_xg, l2=l2, new_team_offset=new_team_offset)
+    warm: DCFit | None = None
+    cache: dict[str, set[str]] = {}
+    outs: list[pd.DataFrame] = []
+    for cut, part in df.groupby("_cut", sort=True):
+        cut = pd.Timestamp(cut)
+        lo = cut.normalize() - pd.Timedelta(days=max_history_days)
+        train = played[(played["_avail"] < cut) & (played["_d"] >= lo)]
+        assert (train["_avail"] < cut).all() and (train["_d"] < part["_d"].min()).all()
+        if len(train) < min_train_matches:
+            continue
+        seasons = part["season"].astype(str).unique()
+        assert len(seasons) == 1, f"cutoff {cut} à cheval sur deux saisons"
+        new = _new_teams(df, str(seasons[0]), train, cache)
+        model.fit(train, ref_date=cut.normalize(), new_teams=new, warm=warm)
+        warm = model.fit_
+        assert model.fit_ is not None
+        pr = model.predict_proba(part)
+        pr.index = part["match_id"].to_numpy()
+        outs.append(pr)
+    if not outs:
+        return pd.DataFrame(columns=PROB_COLS + ["lam_h", "lam_a"])
+    return pd.concat(outs)
+
+
 def walk_forward_dc(
     matches: pd.DataFrame,
     refit_every_days: int = 7,
@@ -335,16 +392,19 @@ def walk_forward_dc(
     min_train_matches: int = 150,
     n_jobs: int = 1,
     prefix: str = "dc_",
+    mode: str = "snapshot",
 ) -> pd.DataFrame:
     """Prédictions Dixon-Coles walk-forward, un modèle par championnat.
 
-    Les matchs de chaque championnat sont découpés en blocs de `refit_every_days` jours ; le modèle
+    mode="snapshot" (défaut, v1.1) : ré-ajusté à chaque relevé des cotes d'ouverture (``info_cutoff``,
+    vendredi / mardi 12:00) sur les seuls matchs terminés avant ce relevé (``refit_every_days``
+    ignoré). mode="date" (v1) : les matchs de chaque championnat sont découpés en blocs de `refit_every_days` jours ; le modèle
     est ré-ajusté au début de chaque bloc avec les seuls matchs joués de date STRICTEMENT antérieure
     au début du bloc (donc à chaque match prédit). Les matchs sans assez d'historique
     (< min_train_matches) ne reçoivent pas de prédiction. Renvoie un DataFrame indexé par match_id :
     {prefix}p_h ... {prefix}p_btts_n, {prefix}lam_h, {prefix}lam_a.
     """
-    args = (refit_every_days, xi, w_xg, l2, new_team_offset, max_history_days, min_train_matches)
+    args = (refit_every_days, xi, w_xg, l2, new_team_offset, max_history_days, min_train_matches, mode)
     groups = [g for _, g in matches.groupby("league", sort=True)]
     if n_jobs > 1 and len(groups) > 1:
         with ProcessPoolExecutor(max_workers=min(n_jobs, len(groups)), mp_context=mp.get_context("fork")) as ex:
@@ -353,5 +413,5 @@ def walk_forward_dc(
         parts = [_walk_forward_league(g, *args) for g in groups]
     out = pd.concat([p for p in parts if not p.empty]) if any(not p.empty for p in parts) else pd.DataFrame(columns=PROB_COLS + ["lam_h", "lam_a"])
     out.index.name = "match_id"
-    log.info("DC walk-forward : %d prédictions (xi=%.4f, w_xg=%.2f, l2=%.2f)", len(out), xi, w_xg, l2)
+    log.info("DC walk-forward (%s) : %d prédictions (xi=%.4f, w_xg=%.2f, l2=%.2f)", mode, len(out), xi, w_xg, l2)
     return out.add_prefix(prefix)

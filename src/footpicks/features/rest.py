@@ -7,7 +7,8 @@
 - ``rest_travel_km`` : distance à vol d'oiseau entre les villes des deux stades
   (``stadiums.csv``, coordonnées approximatives à l'échelle de la ville) ; NaN si club absent.
 Le calendrier (dates des matchs précédents) est une information pré-match : on utilise aussi les
-matchs non encore joués, mais jamais un match du même jour ni postérieur.
+matchs non encore joués, mais jamais un match du même jour ni postérieur. Ce groupe garde donc
+l'horloge par DATE même en mode ``snapshot`` (aucun résultat n'est lu, seulement des dates).
 """
 from __future__ import annotations
 

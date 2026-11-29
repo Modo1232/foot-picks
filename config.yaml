@@ -28,3 +28,14 @@ go_no_go:
 http:
   min_seconds_between_requests: 3.0
   user_agent: "foot-picks/0.1 (research project)"
+api_football:                # v3.football.api-sports.io — offre Free : 100 requêtes/jour, 10/min
+  daily_budget: 90           # refus au-delà (marge de 10 sur 100) ; jour = UTC (remise à zéro 00:00 UTC)
+  min_seconds_between_requests: 6.5
+  league_ids: {EPL: 39, L1: 61, LIGA: 140, BUN: 78, SA: 135}
+odds_api:                    # api.the-odds-api.com v4 — offre gratuite : 500 crédits/mois
+  monthly_budget: 450        # refus de tout appel qui ferait dépasser ce total sur le mois
+  regions: [fr]
+  bookmakers: [winamax_fr, betclic_fr, pinnacle]   # prioritaire sur regions ; ≤ 10 bookmakers = 1 région
+  markets: [h2h, totals]
+  sports: {EPL: soccer_epl, L1: soccer_france_ligue_one, LIGA: soccer_spain_la_liga,
+           BUN: soccer_germany_bundesliga, SA: soccer_italy_serie_a}

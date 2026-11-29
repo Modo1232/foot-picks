@@ -1,4 +1,19 @@
 source,league,source_name,canonical,method,verified
+api_football,BUN,1899 Hoffenheim,Hoffenheim,normalized,0
+api_football,BUN,Bayer Leverkusen,Leverkusen,fuzzy,0
+api_football,BUN,Borussia Dortmund,Dortmund,normalized,0
+api_football,BUN,FC Augsburg,Augsburg,normalized,0
+api_football,BUN,SC Freiburg,Freiburg,normalized,0
+api_football,EPL,Hull City,Hull,fuzzy,0
+api_football,EPL,Manchester City,Man City,normalized,0
+api_football,EPL,Manchester United,Man United,normalized,0
+api_football,EPL,Nottingham Forest,Nott'm Forest,normalized,0
+api_football,EPL,Sheffield Utd,Sheffield United,normalized,0
+api_football,LIGA,Celta Vigo,Celta,fuzzy,0
+api_football,LIGA,Espanyol,Espanol,fuzzy,0
+api_football,LIGA,Real Sociedad,Sociedad,fuzzy,0
+api_football,SA,AC Milan,Milan,normalized,0
+api_football,SA,AS Roma,Roma,normalized,0
 understat,BUN,Arminia Bielefeld,Bielefeld,manual,0
 understat,BUN,Bayer Leverkusen,Leverkusen,manual,0
 understat,BUN,Borussia Dortmund,Dortmund,manual,0

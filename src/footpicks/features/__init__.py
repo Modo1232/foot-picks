@@ -3,8 +3,11 @@
 API (cf. docs/CONTRAT.md) :
     build_features(matches) -> DataFrame indexé par match_id, colonnes numériques uniquement.
 
-RÈGLE ANTI-FUITE : la ligne d'un match n'utilise que des matchs de date STRICTEMENT antérieure,
-plus les informations pré-match du match lui-même (équipes, championnat, date, cotes d'ouverture).
+RÈGLE ANTI-FUITE (v1.1, ``mode="snapshot"``, défaut) : la ligne d'un match n'utilise que les
+résultats des matchs TERMINÉS avant son ``info_cutoff`` (relevé de ses cotes d'ouverture, voir
+``footpicks.clock`` : coup d'envoi + 2 h < cutoff ; avant 1920, date < date du cutoff), plus les
+informations pré-match du match lui-même (équipes, championnat, date, cotes d'ouverture) et le
+calendrier (dates des matchs). ``mode="date"`` : ancienne règle v1 (dates strictement antérieures).
 
 Groupes (préfixe de colonne = nom du groupe, pour l'ablation) : voir ``FEATURE_GROUPS``.
 Le groupe ``mktmove`` (clôture) est à part, dans ``LATE_FEATURE_GROUPS`` : il n'est ajouté que
@@ -49,11 +52,13 @@ def build_features(
     groups: Iterable[str] | None = None,
     include_late: bool = False,
     form_half_life_days: float = form.FORM_HALF_LIFE_DAYS,
+    mode: str = "snapshot",
 ) -> pd.DataFrame:
     """Features pré-match de chaque match, indexées par ``match_id`` (même ordre que ``matches``).
 
     groups : sous-ensemble de ``FEATURE_GROUPS`` (défaut : tous). include_late : ajoute ``mktmove_``
-    (cotes de clôture -> à n'utiliser QUE pour un relevé tardif).
+    (cotes de clôture -> à n'utiliser QUE pour un relevé tardif). mode : ``"snapshot"`` (horloge du
+    relevé des cotes, défaut) ou ``"date"`` (v1).
     """
     t0 = time.perf_counter()
     wanted = list(FEATURE_GROUPS) if groups is None else list(groups)
@@ -62,7 +67,7 @@ def build_features(
         raise ValueError(f"groupes inconnus : {sorted(unknown)}")
     if include_late and "mktmove" not in wanted:
         wanted.append("mktmove")
-    df = prepare(matches)
+    df = prepare(matches, mode=mode)
     tm = team_long(df)
     lgm = league.league_means(df) if {"lg", "ha", "promo"} & set(wanted) else None
     builders = {
@@ -82,5 +87,5 @@ def build_features(
         log.debug("groupe %s : %.2fs", g, time.perf_counter() - tg)
     out = pd.concat(parts, axis=1).astype(float)
     out.index = pd.Index(df["match_id"].to_numpy(), name="match_id")
-    log.info("build_features : %d matchs, %d colonnes, %.1fs", len(out), out.shape[1], time.perf_counter() - t0)
+    log.info("build_features (%s) : %d matchs, %d colonnes, %.1fs", mode, len(out), out.shape[1], time.perf_counter() - t0)
     return out

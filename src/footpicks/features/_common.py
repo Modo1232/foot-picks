@@ -1,8 +1,13 @@
 """Briques communes aux groupes de features (préparation, table équipe-match, fenêtres « as-of »).
 
-Principe anti-fuite central : toutes les statistiques d'un match daté ``d`` sont lues via
-``asof_window`` qui ne renvoie que l'état agrégé à la dernière DATE STRICTEMENT antérieure à ``d``
-(``merge_asof(..., allow_exact_matches=False)``). Les matchs du même jour ne sont donc jamais vus.
+Principe anti-fuite central : toutes les statistiques d'un match sont lues via ``asof_window``, qui
+ne renvoie que l'état agrégé des événements d'instant STRICTEMENT antérieur à l'instant de la requête
+(``merge_asof(..., allow_exact_matches=False)``). Deux horloges (``prepare(..., mode=)``) :
+
+* ``"snapshot"`` (défaut, v1.1) : événement = ``result_time`` (coup d'envoi + 2 h ; lendemain 00:00
+  avant 1920), requête = ``info_cutoff`` (relevé des cotes d'ouverture, cf. ``footpicks.clock``).
+  Un match du dimanche ne voit donc pas les résultats du samedi.
+* ``"date"`` (v1) : événement et requête = date du match (dates strictement antérieures).
 """
 from __future__ import annotations
 
@@ -11,6 +16,8 @@ from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+
+from footpicks.clock import info_cutoff, result_time
 
 log = logging.getLogger("footpicks.features.common")
 
@@ -37,8 +44,14 @@ def prev_season_code(season: str) -> str:
     return f"{(a - 1) % 100:02d}{(b - 1) % 100:02d}"
 
 
-def prepare(matches: pd.DataFrame) -> pd.DataFrame:
-    """Copie normalisée : index 0..n-1, colonne ``dt`` (datetime du jour), colonnes numériques présentes."""
+MODES = ("snapshot", "date")
+
+
+def prepare(matches: pd.DataFrame, mode: str = "snapshot") -> pd.DataFrame:
+    """Copie normalisée : index 0..n-1, colonnes ``dt`` (datetime du jour), ``avail`` (résultat connu),
+    ``cut`` (instant de la requête) et colonnes numériques présentes."""
+    if mode not in MODES:
+        raise ValueError(f"mode inconnu : {mode!r} (attendu : {MODES})")
     missing = [c for c in REQUIRED if c not in matches.columns]
     if missing:
         raise ValueError(f"colonnes manquantes dans matches : {missing}")
@@ -47,6 +60,13 @@ def prepare(matches: pd.DataFrame) -> pd.DataFrame:
     df = matches.reset_index(drop=True).copy()
     df["season"] = df["season"].astype(str)
     df["dt"] = pd.to_datetime(df["date"].astype(str).str[:10]).astype("datetime64[ns]")
+    if mode == "snapshot":
+        df["avail"] = result_time(df).to_numpy()
+        df["cut"] = info_cutoff(df).to_numpy()
+        assert (df["avail"] > df["cut"]).all(), "un match serait connu avant son propre relevé"
+    else:
+        df["avail"] = df["dt"]
+        df["cut"] = df["dt"]
     for c in NUMERIC_OPTIONAL:
         df[c] = pd.to_numeric(df[c], errors="coerce").astype(float) if c in df.columns else np.nan
     return df
@@ -55,7 +75,7 @@ def prepare(matches: pd.DataFrame) -> pd.DataFrame:
 def team_long(df: pd.DataFrame) -> pd.DataFrame:
     """Deux lignes par match (point de vue de chaque équipe). ``row`` = position du match dans df."""
     base = {"row": np.arange(len(df)), "league": df["league"].to_numpy(), "season": df["season"].to_numpy(),
-            "dt": df["dt"].to_numpy()}
+            "dt": df["dt"].to_numpy(), "avail": df["avail"].to_numpy()}
     home = pd.DataFrame({**base, "team": df["home_team"].to_numpy(), "opp": df["away_team"].to_numpy(),
                          "is_home": True, "gf": df["fthg"].to_numpy(), "ga": df["ftag"].to_numpy(),
                          "xgf": df["home_xg"].to_numpy(), "xga": df["away_xg"].to_numpy()})
@@ -93,18 +113,21 @@ def asof_window(
     cols: Sequence[str],
     window: int | None = None,
     ewm_half_life: float | None = None,
+    event_time: str = "dt",
+    query_time: str = "dt",
 ) -> pd.DataFrame:
-    """Statistiques des événements d'une même clé dont la date est STRICTEMENT antérieure à la requête.
+    """Statistiques des événements d'une même clé d'instant STRICTEMENT antérieur à la requête.
 
-    events : lignes ``keys + ["dt"] + cols`` (une par équipe-match joué ; NaN autorisés dans cols).
-    queries : lignes ``keys + ["dt"]``. Renvoie un DataFrame aligné sur ``queries.index`` avec, pour
+    events : lignes ``keys + [event_time] + cols`` (une par équipe-match joué ; NaN autorisés dans
+    cols). queries : lignes ``keys + [query_time]`` (``"avail"`` / ``"cut"`` pour les résultats).
+    Renvoie un DataFrame aligné sur ``queries.index`` avec, pour
     chaque col : ``{col}_sum`` et ``{col}_n`` (nombre de valeurs non manquantes) sur les ``window``
     dernières dates (toutes si None) ; ``n_rows`` (nombre de dates) ; ``last_dt`` / ``prev_dt``
     (dernière et avant-dernière dates). Avec ``ewm_half_life`` (jours), ``_sum`` et ``_n`` sont
     pondérés par 2^(-(d - d_i)/demi-vie).
     """
     keys = list(keys)
-    ev = events[keys + ["dt"] + list(cols)].copy()
+    ev = events[keys + [event_time] + list(cols)].rename(columns={event_time: "dt"})
     for c in cols:
         ev[f"{c}_n"] = ev[c].notna().astype(float)
         ev[c] = ev[c].fillna(0.0)
@@ -116,7 +139,7 @@ def asof_window(
         if ewm_half_life < 7:
             raise ValueError("demi-vie < 7 jours : risque de débordement numérique")
         lam = np.log(2.0) / ewm_half_life
-        t = (agg["dt"] - g["dt"].transform("min")).dt.days.to_numpy(dtype=float)
+        t = (agg["dt"] - g["dt"].transform("min")).dt.total_seconds().to_numpy(dtype=float) / 86400.0
         agg["_t0"] = g["dt"].transform("min")
         w = np.exp(lam * t)
         for c in val_cols:
@@ -128,7 +151,7 @@ def asof_window(
         agg[c] = cs
     agg["last_dt"] = agg["dt"]
     agg["prev_dt"] = g["dt"].shift(1)
-    q = queries[keys + ["dt"]].copy()
+    q = queries[keys + [query_time]].rename(columns={query_time: "dt"})
     q["_qid"] = np.arange(len(q))
     q = q.sort_values("dt", kind="stable")
     agg = agg.sort_values("dt", kind="stable")
@@ -137,7 +160,7 @@ def asof_window(
     out = out.sort_values("_qid")
     if ewm_half_life is not None:
         lam = np.log(2.0) / ewm_half_life
-        tq = (out["dt"] - out["_t0"]).dt.days.to_numpy(dtype=float)
+        tq = (out["dt"] - out["_t0"]).dt.total_seconds().to_numpy(dtype=float) / 86400.0
         decay = np.exp(-lam * tq)
         for c in val_cols:
             out[c] = out[c].to_numpy() * decay
@@ -157,8 +180,8 @@ def ratio(num: pd.Series | np.ndarray, den: pd.Series | np.ndarray) -> np.ndarra
 
 
 def side_queries(df: pd.DataFrame, side: str, **extra: object) -> pd.DataFrame:
-    """Requêtes (team, dt[, extra]) pour le côté ``home`` ou ``away`` de chaque match."""
-    q = pd.DataFrame({"team": df[f"{side}_team"].to_numpy(), "dt": df["dt"].to_numpy(),
+    """Requêtes (team, dt, cut[, extra]) pour le côté ``home`` ou ``away`` de chaque match."""
+    q = pd.DataFrame({"team": df[f"{side}_team"].to_numpy(), "dt": df["dt"].to_numpy(), "cut": df["cut"].to_numpy(),
                       "league": df["league"].to_numpy(), "season": df["season"].to_numpy()})
     for k, v in extra.items():
         q[k] = v

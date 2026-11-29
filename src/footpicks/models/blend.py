@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
-from footpicks.models.common import MARKETS, PROB_COLS, outcome_targets, season_key, to_logit, to_logits_multi
+from footpicks.models.common import MARKETS, PROB_COLS, assert_known_before, outcome_targets, season_key, to_logit, to_logits_multi
 
 log = logging.getLogger("footpicks.models.blend")
 
@@ -111,6 +111,7 @@ def walk_forward_blend(
             continue
         pred = d[d["season"] == s]
         assert pd.to_datetime(prior["date"]).max() < pd.to_datetime(pred["date"]).min()
+        assert_known_before(prior, pred, f"mélange {s}")
         m = BlendModel(sources, C, per_league).fit(prior)
         p = m.predict_proba(pred)
         p.index = pred["match_id"].to_numpy()

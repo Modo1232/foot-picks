@@ -102,12 +102,15 @@ def propose_aliases(
     fd: pd.DataFrame,
     frozen: list[Alias] | None = None,
     cutoff: float = 0.6,
+    source: str = "understat",
 ) -> tuple[list[Alias], list[tuple[str, str, str]]]:
-    """Construit la correspondance Understat -> football-data.
+    """Construit la correspondance `source` -> football-data (défaut : Understat).
 
-    Retourne (alias, non_résolus) où non_résolus = [(league, season, nom Understat)].
+    `us` a les colonnes league, season, us_home, us_away, us_date, us_hg, us_ag (scores NaN
+    acceptés pour les matchs à venir : ils ne votent pas).
+    Retourne (alias, non_résolus) où non_résolus = [(league, season, nom source)].
     """
-    frozen_map = {(a.league, a.source_name): a for a in (frozen or []) if a.source == "understat"}
+    frozen_map = {(a.league, a.source_name): a for a in (frozen or []) if a.source == source}
     out: dict[tuple[str, str], Alias] = {}
     unresolved: list[tuple[str, str, str]] = []
     for (league, season), g in us.groupby(["league", "season"], sort=True):
@@ -136,7 +139,7 @@ def propose_aliases(
             if cand is not None:
                 known[n] = cand
                 norm_fd = {k: v for k, v in norm_fd.items() if v != cand}
-                out[(league, n)] = Alias("understat", league, n, cand, method, cand == n)
+                out[(league, n)] = Alias(source, league, n, cand, method, cand == n)
         # Vote sur les rencontres pour le reste.
         rest = [n for n in us_names if n not in known]
         if rest:
@@ -146,14 +149,14 @@ def propose_aliases(
                 if c and c.most_common(1)[0][1] >= 3:
                     cand = c.most_common(1)[0][0]
                     known[n] = cand
-                    out[(league, n)] = Alias("understat", league, n, cand, "fixtures", False)
+                    out[(league, n)] = Alias(source, league, n, cand, "fixtures", False)
                 else:
                     unresolved.append((league, season, n))
     return list(out.values()), unresolved
 
 
-def alias_map(aliases: list[Alias]) -> dict[tuple[str, str], str]:
-    return {(a.league, a.source_name): a.canonical for a in aliases if a.source == "understat"}
+def alias_map(aliases: list[Alias], source: str = "understat") -> dict[tuple[str, str], str]:
+    return {(a.league, a.source_name): a.canonical for a in aliases if a.source == source}
 
 
 def attach_xg(fd: pd.DataFrame, us: pd.DataFrame, aliases: list[Alias], tol_days: int = 1) -> pd.DataFrame:

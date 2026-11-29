@@ -36,6 +36,9 @@ def team_names_table(fd: pd.DataFrame, aliases: list) -> pd.DataFrame:
     fd_names = sorted(set(fd["home_team"]) | set(fd["away_team"]))
     rows = [("football_data", n, n) for n in fd_names]
     rows += [("understat", a.source_name, a.canonical) for a in aliases if a.source == "understat"]
+    # Alias des autres sources (api_football, odds_api) figés dans team_aliases.csv.
+    rows += [(a.source, a.source_name, a.canonical) for a in read_aliases(ALIASES_CSV)
+             if a.source not in ("understat", "football_data")]
     t = pd.DataFrame(rows, columns=["source", "source_name", "canonical"]).drop_duplicates()
     clash = t[t.duplicated(["source", "source_name"], keep=False)]
     if len(clash):
@@ -77,7 +80,7 @@ def build(
         log.error(msg)
     used = [a for a in aliases if a.source_name != a.canonical]
     matches = attach_xg(fd, us, aliases)
-    by_key = {(a.league, a.source_name): a for a in frozen + aliases}
+    by_key = {(a.source, a.league, a.source_name): a for a in frozen + aliases}
     write_db(matches, team_names_table(fd, list(by_key.values())), db_path)
 
     res = quality.run_all(matches)
