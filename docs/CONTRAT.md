@@ -23,7 +23,8 @@ Saisons codées `"1516"` … `"2526"` (+ `"2627"` en cours, exclue du backtest).
 - `1516` : échauffement uniquement (historique des modèles, aucune évaluation).
 - Réglage : `1617` → `2122`
 - Validation : `2223`, `2324`, `2425`
-- Gardée de côté : `2526` — utilisée UNE SEULE FOIS, à la fin, par le BACKTEST, avec les paramètres figés.
+- Gardée de côté : `2526` — ouverte UNE fois en v1 : désormais « grillée », elle ne sert plus à aucun réglage.
+- v1.1 : sélection (variantes, ablation) sur `2223` seule ; `2324`-`2425` = pseudo-test.
 
 ## Table SQLite `matches` (une ligne par match, noms canoniques)
 Colonnes obligatoires :
@@ -49,9 +50,12 @@ Le nom canonique = nom football-data.
   trié par `kickoff`, colonnes ci-dessus, `kickoff` en `datetime64`.
 - `footpicks.features.build_features(matches: pd.DataFrame) -> pd.DataFrame`
   indexé par `match_id`, uniquement des colonnes numériques de features.
-  RÈGLE ANTI-FUITE : la ligne d'un match n'utilise que des matchs dont la `date` est STRICTEMENT antérieure
-  à la date de ce match, plus les informations pré-match du match lui-même (équipes, championnat, date,
-  cotes d'ouverture). Jamais : buts, tirs, xG, cotes de clôture du match lui-même ou de matchs du même jour.
+  RÈGLE ANTI-FUITE (v1.1, horloge `footpicks.clock`) : chaque match a un `info_cutoff` = heure du relevé
+  de ses cotes d'ouverture (match ven.→lun. : vendredi 12:00 précédent ; mar.→jeu. : mardi 12:00 précédent).
+  Sa ligne n'utilise que des matchs TERMINÉS avant ce cutoff (`result_time` = coup d'envoi + 2 h depuis 1920,
+  lendemain 00:00 avant), plus les informations pré-match du match lui-même (équipes, championnat, date,
+  cotes d'ouverture). Jamais : buts, tirs, xG, cotes de clôture du match lui-même ni d'un match non terminé au
+  cutoff. Un match du dimanche ne connaît donc pas les résultats du samedi. `mode="date"` reproduit la v1.
 - `footpicks.models.*` : `fit(train_df)` / `predict_proba(df) -> DataFrame[p_h, p_d, p_a, p_o25, p_u25, p_btts_y, p_btts_n]`.
 - `footpicks.markets.devig(odds_list) -> probs` (méthode proportionnelle par défaut, « power » en option).
 

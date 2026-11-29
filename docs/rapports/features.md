@@ -1,5 +1,11 @@
 # Rapport FEATURES
 
+**v1.1 — horloge de l'information** : `build_features(..., mode="snapshot")` (défaut) : chaque match n'utilise que les
+résultats des matchs terminés avant son `info_cutoff` (relevé des cotes d'ouverture, `footpicks/clock.py` : vendredi /
+mardi 12:00 ; coup d'envoi + 2 h dès 1920, date seule avant). Groupes concernés : `ha_`, `form_`, `ctx_`, `promo_`, `lg_`
+(et les a priori de `ha_`/`promo_`) ; `rest_` lit le calendrier par date (aucun résultat) ; `mkt_` = cotes du match lui-même.
+`mode="date"` reproduit la v1 bit à bit. Tests : `tests/test_info_clock.py` (dimanche aveugle au samedi).
+
 API : `footpicks.features.build_features(matches, groups=None, include_late=False)` -> DataFrame indexé
 par `match_id`, float uniquement. `FEATURE_GROUPS` (7 groupes, 111 colonnes) pour l'ablation ;
 `LATE_FEATURE_GROUPS` = `mktmove` (jamais inclus par défaut). Devig : `footpicks.markets`

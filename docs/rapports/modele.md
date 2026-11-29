@@ -1,5 +1,76 @@
 # Rapport MODÈLE — foot-picks (outil d'aide à la décision, ne place aucun pari)
 
+## v1.1 (corrections audit) — 29/11/2026
+
+**2526 est « grillée »** : elle a été ouverte une fois par le backtest v1. Elle ne sert plus à AUCUN réglage, ni à aucune
+validation, ni à aucun choix de modèle ; `tuning.load_dev_matches` la filtre (assertion conservée) et `log_trial` refuse de
+journaliser un essai qui la contient (hors ligne « holdout » v1 reconstituée). Toute lecture future de 2526 n'est plus un holdout propre.
+
+Relancé : `PYTHONPATH=src python -m footpicks.models.tuning all` (cache `data/models/v11/` ; caches v1 intacts dans `data/models/`).
+
+**Ce qui a changé**
+1. *Repli 1X2 sur la moyenne du marché* (objection 2) : déjà en place (`market_probs(fallback_avg=True)`), vérifié ; tests existants
+   (`test_market_fallback_to_average_when_pinnacle_missing`, audit `test_blend_market_input_has_1x2_fallback`) + un test ligne à ligne.
+2. *Sélection sans biais* (objection 1) : grille DC sur réglage 1617-2122 (inchangé) ; variante (4) et ablation (1 + 7) choisies sur
+   **2223 seule**, avec des exécutions limitées aux saisons ≤ 2223 ; 2324 et 2425 = pseudo-test, rien n'y est réglé.
+   **Le choix ne change pas** : DC xi = 0,002, l2 = 3, décalage promus 0,15 ; GBM commun + mélange commun ; seul le groupe `mkt` est gardé.
+   `params.yaml` ne change que par `info_clock: snapshot` et `gbm.config: {seed: 0, num_threads: 4}`.
+3. *Trace des essais* (objection 3) : `docs/essais/configurations.jsonl` (versionné, ajout seul), `footpicks.models.trials.log_trial` /
+   `count_trials`. En tête : 50 lignes v1 reconstituées depuis les caches v1 (`"reconstitue": true`) : **36 évaluations DC**
+   (16 réglages distincts ; 20 avec w_xg ≠ 0 sans effet car xG absents), 4 variantes, 8 ablations, la lecture finale v1 et l'ouverture
+   unique de 2526. v1.1 : 16 DC + 4 variantes + 8 ablations. **Essais de sélection v1 + v1.1 : `count_trials(["dc_grille","variante","ablation"])` = 76.**
+4. *LightGBM déterministe* (objection 14) : `seed`, `deterministic=True`, `force_col_wise=True`, `num_threads` lu dans `params.yaml`.
+   Le test synthétique affiche maintenant l'écart max en cas d'échec (`assert_frames_identical`) ; 5 passages de suite : stables.
+   Constat : deux processus LightGBM à 4 fils sur 4 cœurs ralentissent chacun ~100× (attente active OpenMP) : ne pas lancer le réglage et pytest en même temps.
+5. *Horloge de l'information* (objection 11, `footpicks/clock.py`) : `info_cutoff` = relevé des cotes d'ouverture (match du vendredi au lundi
+   → vendredi 12:00 précédent ou du jour ; mardi au jeudi → mardi 12:00) ; `result_time` = coup d'envoi + 2 h (dès 1920), lendemain 00:00
+   avant 1920 (heure forcée à 15:00 : date seule). Un match n'utilise que les matchs de `result_time` < `info_cutoff` : features
+   (`build_features(mode="snapshot")`, défaut ; `mode="date"` = v1, reproduit v1 à l'identique), DC (ré-ajusté à chaque relevé,
+   pondération depuis le relevé ; `refit_every_days` ne sert plus qu'en mode date), GBM, calibration et mélange (assertion : tout match
+   d'entraînement est terminé avant le 1er relevé de la saison prédite). Le calendrier (`rest_`) reste lu par date (pas de résultat).
+   Aucun match du mardi/vendredi ne commence avant 12:30 : en pratique un match ne connaît rien du jour de son relevé ni après.
+   Un match du dimanche ne connaît pas le samedi (tests synthétiques, chaîne complète, et vraie base EPL+SA 11-12/02/2024).
+
+**Effet de l'horloge** (même configuration, snapshot − date, log loss ×1000 ± e.t. bootstrap par journée) — faible, comme attendu :
+2223 : DC 1X2 −0,46 ± 0,25, GBM −0,11 ± 0,59, mélange +0,06 ± 0,15 ; 2324 : mélange −0,18 ± 0,11 ; 2425 : mélange +0,23 ± 0,16
+(O/U mélange : +0,08, −0,11, −0,02). DC gagne un peu (ré-ajustement le mardi pour le milieu de semaine), le mélange ne bouge pas.
+
+**Lecture finale** (configuration figée avant lecture ; échantillon commun avec Pinnacle ouverture et clôture ; O/U : matchs avec Pinnacle O/U)
+| Saison | Modèle | 1X2 LL | 1X2 Brier | O/U LL | O/U Brier | BTTS LL |
+|---|---|---|---|---|---|---|
+| 2223 (validation, 1 826 m.) | Dixon-Coles | 0,9943 | 0,5930 | 0,6848 | 0,4916 | 0,6915 |
+|  | GBM | 0,9814 | 0,5840 | 0,6757 | 0,4828 | 0,6837 |
+|  | Mélange | 0,9783 | 0,5823 | 0,6722 | 0,4795 | 0,6848 |
+|  | Pinnacle ouverture | 0,9775 | 0,5818 | 0,6729 | 0,4802 | – |
+|  | Pinnacle clôture | 0,9749 | 0,5802 | 0,6727 | 0,4800 | – |
+| 2324 (pseudo-test, 1 752 m.) | Dixon-Coles | 0,9759 | 0,5816 | 0,6706 | 0,4776 | 0,6814 |
+|  | GBM | 0,9584 | 0,5695 | 0,6628 | 0,4702 | 0,6757 |
+|  | Mélange | 0,9531 | 0,5660 | 0,6644 | 0,4717 | 0,6758 |
+|  | Pinnacle ouverture | 0,9550 | 0,5671 | 0,6638 | 0,4712 | – |
+|  | Pinnacle clôture | 0,9525 | 0,5657 | 0,6604 | 0,4679 | – |
+| 2425 (pseudo-test, 1 752 m.) | Dixon-Coles | 0,9841 | 0,5864 | 0,6777 | 0,4846 | 0,6872 |
+|  | GBM | 0,9661 | 0,5740 | 0,6757 | 0,4826 | 0,6854 |
+|  | Mélange | 0,9618 | 0,5720 | 0,6703 | 0,4776 | 0,6845 |
+|  | Pinnacle ouverture | 0,9635 | 0,5728 | 0,6704 | 0,4777 | – |
+|  | Pinnacle clôture | 0,9606 | 0,5706 | 0,6669 | 0,4743 | – |
+
+Écarts mélange − Pinnacle (×1000, ± e.t.) : **2223** 1X2 +0,9 ± 0,8 vs ouverture, +3,4 ± 1,7 vs clôture ; O/U −0,7 ± 0,5 / −0,5 ± 1,5.
+**2324+2425** 1X2 −1,8 ± 0,6 vs ouverture, +0,9 ± 1,4 vs clôture ; O/U +0,2 ± 0,4 / +3,7 ± 1,1.
+Mélange déjà hors échantillon sur les saisons de réglage (1X2 vs ouverture) : 1819 +4,0 ± 2,5 ; 1920 +4,0 ± 1,5 ; 2021 +1,1 ± 1,1 ; 2122 +1,2 ± 0,9.
+
+**Honnêtement** : sur la saison de sélection 2223, le mélange est **en dessous** de Pinnacle ouverture en 1X2 (+0,9·10⁻³) et à peine
+devant en O/U. Il ne passe devant l'ouverture qu'en 2324-2425 (−1,8 ± 0,6·10⁻³ en 1X2, rien en O/U), et ces deux saisons ne sont
+pas un vrai test : elles ont servi à choisir en v1, et la v1.1 retombe exactement sur le même choix. Sur les 7 saisons où il est
+hors échantillon (1819-2425), il est moins bon que l'ouverture 5 fois sur 7. Il reste **moins bon que Pinnacle clôture partout**.
+Conclusion inchangée : au niveau de Pinnacle ouverture, pas au-dessus de façon robuste ; aucun avantage durable attendu.
+Pour une correction de tests multiples, compter au moins les 76 essais de sélection journalisés.
+
+**Pour le BACKTEST** : `from footpicks.clock import info_cutoff` ; regrouper les décisions et la bankroll par `info_cutoff`
+(et non par date) ; régénérer les probas (`predict_walk_forward`, params v1.1 : elles changent avec l'horloge).
+
+---
+# v1 (historique)
+
 Données : 1516-2425 (18 011 matchs) ; **2526 jamais chargée** (filtrée + assertion dans `tuning.load_dev_matches`).
 Réglage 1617-2122, validation 2223-2425 (5 330 matchs). Réglage : `python -m footpicks.models.tuning all` ; figé : `params.yaml`.
 

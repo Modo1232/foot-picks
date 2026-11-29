@@ -49,13 +49,31 @@ def _won(x: pd.Series, sel: str) -> bool:
     return {"H": h > a, "D": h == a, "A": h < a, "1X": h >= a, "X2": h <= a, "12": h != a, "O2.5": h + a >= 3, "U2.5": h + a <= 2}[sel]
 
 
+HOLDOUT_COMMIT = "426d60c"  # commit du lancement unique du holdout v1
+
+
 def test_journal_sha256_match_current_sources() -> None:
-    """Sources au lancement du holdout = sources actuelles, sauf run.py (mise en forme, NOTE du journal)."""
+    """Sources au lancement du holdout = sources du commit du lancement, sauf run.py (mise en forme, NOTE).
+
+    Adapté par l'agent MODÈLE (v1.1) : la version initiale comparait aux fichiers ACTUELS, ce qui
+    interdisait toute évolution du code après le holdout (corrections de l'audit, données v2). On
+    vérifie désormais l'intégrité du journal contre le commit versionné du lancement.
+    """
+    import subprocess
+
     first = LOG.read_text(encoding="utf-8").split("\nFIN ")[0]
     assert first.count("LANCEMENT") == 1
-    changed = [f for h, f in re.findall(r"sha256 ([0-9a-f]{64})  (\S+)", first)
-               if hashlib.sha256((ROOT / f).read_bytes()).hexdigest() != h]
+
+    def blob(f: str) -> bytes:
+        try:
+            return subprocess.run(["git", "show", f"{HOLDOUT_COMMIT}:{f}"], cwd=ROOT, capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            pytest.skip("historique git indisponible")
+
+    changed = [f for h, f in re.findall(r"sha256 ([0-9a-f]{64})  (\S+)", first) if hashlib.sha256(blob(f)).hexdigest() != h]
     assert changed == ["src/footpicks/backtest/run.py"]
+    note = re.search(r"run.py \(summary_text, mise en forme\) a changé : sha256 ([0-9a-f]{64})", LOG.read_text(encoding="utf-8"))
+    assert note and hashlib.sha256(blob("src/footpicks/backtest/run.py")).hexdigest() == note.group(1)
 
 
 @pytest.mark.parametrize("variant", ["blend_|fr_sim|regles", "blend_|b365|regles", "blend_|fr_avg|regles", "gbm_|b365|regles"])

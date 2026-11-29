@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
@@ -33,9 +34,9 @@ def _clean(x: Any) -> Any:
     if isinstance(x, (list, tuple, set)):
         return [_clean(v) for v in x]
     if hasattr(x, "item"):  # scalaires numpy
-        return x.item()
+        x = x.item()
     if isinstance(x, float):
-        return round(x, 6)
+        return None if math.isnan(x) else round(x, 6)  # JSON strict : NaN -> null
     return x
 
 

@@ -1,7 +1,10 @@
-# Paramètres FIGÉS des modèles foot-picks (choisis sur réglage 1617-2122 / validation 2223-2425).
-# Ne plus modifier : utilisés tels quels par predict_walk_forward (agent BACKTEST, saison 2526).
+# Paramètres FIGÉS des modèles foot-picks — v1.1 (corrections audit).
+# DC : grille sur réglage 1617-2122. Variante et groupes de features : choisis sur 2223 SEULE.
+# 2324-2425 : pseudo-test (rien n'y est réglé). 2526 : grillée (ouverte une fois en v1), jamais utilisée.
+# info_clock: snapshot = n'utiliser que les matchs terminés avant le relevé des cotes (footpicks.clock).
 # Entrée marché du mélange : Pinnacle ouverture sans marge, repli match par match sur la moyenne (1X2 et O/U).
 # Variante retenue : gbm_commun__blend_commun ; groupes de features écartés : ['ha', 'form', 'rest', 'ctx', 'promo', 'lg']
+info_clock: snapshot
 dc:
   refit_every_days: 7
   max_history_days: 1100
@@ -15,7 +18,9 @@ gbm:
   first_season: '1718'
   feature_groups:
   - mkt
-  config: {}
+  config:
+    seed: 0
+    num_threads: 4
 blend:
   per_league: false
   C: 1.0

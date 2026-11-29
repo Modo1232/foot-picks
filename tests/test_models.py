@@ -165,3 +165,61 @@ def test_market_fallback_to_average_when_pinnacle_missing(synth: pd.DataFrame) -
     assert market_probs(m.set_index("match_id"))["p_h"].isna().sum() == late.sum()  # évaluation : pas de repli
     out = predict_walk_forward(m, ["1819"], PARAMS, build_features=make_features, feature_groups=None)
     assert out["blend_p_h"].notna().all() and out["blend_p_o25"].notna().all()
+
+
+def test_market_fallback_flag_only_for_missing_rows() -> None:
+    """Repli 1X2 sur la moyenne (objection 2) : ligne par ligne, Pinnacle prioritaire quand il existe."""
+    df = pd.DataFrame({"ps_h": [2.0, np.nan], "ps_d": [3.4, np.nan], "ps_a": [4.0, np.nan],
+                       "avg_h": [1.9, 2.5], "avg_d": [3.2, 3.1], "avg_a": [3.8, 2.9],
+                       "p_o25": [1.9, np.nan], "p_u25": [1.95, np.nan], "avg_o25": [1.8, 2.1], "avg_u25": [1.9, 1.7]})
+    p = market_probs(df, fallback_avg=True)
+    np.testing.assert_allclose(p.loc[0, ["p_h", "p_d", "p_a"]].to_numpy(float), devig(df.loc[[0], ["ps_h", "ps_d", "ps_a"]].to_numpy())[0])
+    np.testing.assert_allclose(p.loc[1, ["p_h", "p_d", "p_a"]].to_numpy(float), devig(df.loc[[1], ["avg_h", "avg_d", "avg_a"]].to_numpy())[0])
+    assert p["src_avg_1x2"].tolist() == [0.0, 1.0] and p["src_avg_ou"].tolist() == [0.0, 1.0]
+
+
+def test_lightgbm_is_deterministic(synth: pd.DataFrame) -> None:
+    """Objection 14 : seed, deterministic, force_col_wise, num_threads (params.yaml) -> bit à bit."""
+    from footpicks.models.pipeline import load_params
+    from tests.models_synthetic import assert_frames_identical
+
+    cfg = GBMConfig(**{**PARAMS["gbm"]["config"]})
+    lp = cfg.lgb_params("multiclass", 3)
+    assert lp["deterministic"] and lp["force_col_wise"] and lp["seed"] == 0 and lp["num_threads"] == 2
+    prod = load_params()["gbm"]["config"]
+    assert isinstance(prod.get("num_threads"), int) and "seed" in prod
+    data = build_dataset(synth, PARAMS, make_features(synth))
+    cols = ["noise_a", "noise_b", "mkt_logit", "dc_p_h", "dc_p_a"]
+    a, _ = walk_forward_gbm(data, cols, ["1819"], cfg)
+    b, _ = walk_forward_gbm(data, cols, ["1819"], cfg)
+    assert_frames_identical(a, b, "deux entraînements LightGBM identiques")
+
+
+def test_trials_journal(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from footpicks.models import trials
+
+    path = tmp_path / "essais.jsonl"
+    monkeypatch.setenv(trials.ENV_PATH, str(path))
+    trials.log_trial("dc_grille", {"xi": 0.002}, {"evaluation": ["1617"]}, {"ll": np.float64(0.98)}, version="v1", reconstitue=True)
+    trials.log_trial("variante", {"v": "a"}, {"evaluation": ["2223"]}, {"ll": 0.96})
+    trials.log_trial("rapport", {"v": "a"}, {"evaluation": ["2324"]}, {"ll": 0.96})
+    assert trials.count_trials() == 3
+    assert trials.count_trials(["dc_grille", "variante"]) == 2
+    assert trials.count_trials(include_reconstitue=False) == 2 and trials.count_trials(version="v1") == 1
+    rows = trials.load_trials()
+    assert rows[0]["reconstitue"] and {"horodatage", "etape", "parametres", "saisons", "metriques"} <= set(rows[0])
+    with pytest.raises(ValueError):  # 2526 grillée : aucun réglage
+        trials.log_trial("variante", {}, {"evaluation": ["2526"]}, {})
+    assert trials.count_trials() == 3
+
+
+def test_versioned_trials_journal_starts_with_v1() -> None:
+    from footpicks.models import trials
+
+    rows = trials.load_trials(trials.TRIALS_PATH)
+    assert rows and rows[0]["version"] == "v1" and rows[0]["reconstitue"]
+    v1 = [r for r in rows if r["version"] == "v1"]
+    assert sum(r["etape"] == "dc_grille" for r in v1) == 36  # 16 réglages distincts (+ 20 w_xg sans effet)
+    assert sum(r["etape"] == "variante" for r in v1) == 4 and sum(r["etape"] == "ablation" for r in v1) == 8
+    first_new = next((i for i, r in enumerate(rows) if not r["reconstitue"]), len(rows))
+    assert all(r["reconstitue"] for r in rows[:first_new])  # reconstitués en tête
