@@ -1,0 +1,10 @@
+[project]
+name = "footpicks"
+version = "0.1.0"
+description = "Aide à la décision pour paris football (ne place jamais de pari)"
+requires-python = ">=3.11"
+dependencies = ["pandas", "numpy", "scipy", "scikit-learn", "lightgbm", "requests", "pyyaml", "jinja2", "matplotlib"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

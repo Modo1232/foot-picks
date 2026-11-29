@@ -1,0 +1,118 @@
+{
+ "teams": {},
+ "players": [],
+ "dates": [
+  {
+   "id": "28001",
+   "isResult": true,
+   "h": {
+    "id": "1",
+    "title": "Liverpool",
+    "short_title": "LIV"
+   },
+   "a": {
+    "id": "2",
+    "title": "Bournemouth",
+    "short_title": "BOU"
+   },
+   "goals": {
+    "h": "4",
+    "a": "2"
+   },
+   "xG": {
+    "h": "2.71",
+    "a": "1.43"
+   },
+   "datetime": "2025-08-15 19:00:00",
+   "forecast": {
+    "w": "0.5",
+    "d": "0.3",
+    "l": "0.2"
+   }
+  },
+  {
+   "id": "28002",
+   "isResult": true,
+   "h": {
+    "id": "1",
+    "title": "Aston Villa",
+    "short_title": "AST"
+   },
+   "a": {
+    "id": "2",
+    "title": "Newcastle United",
+    "short_title": "NEW"
+   },
+   "goals": {
+    "h": "0",
+    "a": "0"
+   },
+   "xG": {
+    "h": "0.42",
+    "a": "1.12"
+   },
+   "datetime": "2025-08-17 11:30:00",
+   "forecast": {
+    "w": "0.5",
+    "d": "0.3",
+    "l": "0.2"
+   }
+  },
+  {
+   "id": "28003",
+   "isResult": true,
+   "h": {
+    "id": "1",
+    "title": "Brighton",
+    "short_title": "BRI"
+   },
+   "a": {
+    "id": "2",
+    "title": "Fulham",
+    "short_title": "FUL"
+   },
+   "goals": {
+    "h": "1",
+    "a": "1"
+   },
+   "xG": {
+    "h": "1.8",
+    "a": "0.91"
+   },
+   "datetime": "2025-08-16 14:00:00",
+   "forecast": {
+    "w": "0.5",
+    "d": "0.3",
+    "l": "0.2"
+   }
+  },
+  {
+   "id": "28004",
+   "isResult": false,
+   "h": {
+    "id": "1",
+    "title": "Liverpool",
+    "short_title": "LIV"
+   },
+   "a": {
+    "id": "2",
+    "title": "Brighton",
+    "short_title": "BRI"
+   },
+   "goals": {
+    "h": null,
+    "a": null
+   },
+   "xG": {
+    "h": null,
+    "a": null
+   },
+   "datetime": "2026-05-24 15:00:00",
+   "forecast": {
+    "w": "0.5",
+    "d": "0.3",
+    "l": "0.2"
+   }
+  }
+ ]
+}

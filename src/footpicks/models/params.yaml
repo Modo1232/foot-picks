@@ -1,0 +1,4 @@
+# Paramètres provisoires (remplacés après réglage)
+dc: {refit_every_days: 7, xi: 0.002, w_xg: 0.0, l2: 1.0, new_team_offset: 0.0, max_history_days: 1100, min_train_matches: 150}
+gbm: {per_league: false, first_season: "1718", feature_groups: all, config: {}}
+blend: {per_league: false, C: 1.0, sources: [dc_, gbm_, pin_]}

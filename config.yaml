@@ -1,0 +1,30 @@
+# Configuration foot-picks — outil d'AIDE À LA DÉCISION. Il ne place jamais de pari.
+leagues: [EPL, L1, LIGA, BUN, SA]
+seasons:
+  warmup: ["1516"]
+  tuning: ["1617", "1718", "1819", "1920", "2021", "2122"]
+  validation: ["2223", "2324", "2425"]
+  holdout: ["2526"]
+paths:
+  db: data/footpicks.sqlite
+  raw: data/raw
+bankroll:
+  initial: 100.0
+  kelly_fraction: 0.25
+  max_stake_pct: 0.02        # 2 % de la bankroll initiale = 2 € par proposition
+  max_daily_stake: 4.0       # € par jour
+  combo_stake_factor: 0.5    # combinés : mise réduite de moitié
+  stop_loss_level: 50.0      # STOP si la bankroll suivie tombe à 50 €
+picks:
+  min_odds: 1.50
+  max_per_day: 2
+  max_combo_legs: 2
+  min_edge: 0.0
+backtest:
+  fr_margin: 0.065           # marge moyenne simulée Winamax/Betclic
+go_no_go:
+  min_live_picks: 150
+  min_mean_clv: 0.01
+http:
+  min_seconds_between_requests: 3.0
+  user_agent: "foot-picks/0.1 (research project)"

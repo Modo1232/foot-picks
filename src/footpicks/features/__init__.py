@@ -1,0 +1,86 @@
+"""Construction des variables du modèle (features), sans fuite d'information.
+
+API (cf. docs/CONTRAT.md) :
+    build_features(matches) -> DataFrame indexé par match_id, colonnes numériques uniquement.
+
+RÈGLE ANTI-FUITE : la ligne d'un match n'utilise que des matchs de date STRICTEMENT antérieure,
+plus les informations pré-match du match lui-même (équipes, championnat, date, cotes d'ouverture).
+
+Groupes (préfixe de colonne = nom du groupe, pour l'ablation) : voir ``FEATURE_GROUPS``.
+Le groupe ``mktmove`` (clôture) est à part, dans ``LATE_FEATURE_GROUPS`` : il n'est ajouté que
+si ``include_late=True`` (scénario de relevé des cotes juste avant le coup d'envoi).
+"""
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Iterable
+
+import pandas as pd
+
+from . import context, form, home_away, league, market, promoted, rest
+from ._common import prepare, team_long
+
+log = logging.getLogger("footpicks.features")
+
+FEATURE_GROUPS: dict[str, list[str]] = {
+    "ha": list(home_away.COLUMNS),
+    "form": list(form.COLUMNS),
+    "rest": list(rest.COLUMNS),
+    "ctx": list(context.COLUMNS),
+    "promo": list(promoted.COLUMNS),
+    "lg": list(league.COLUMNS),
+    "mkt": list(market.COLUMNS),
+}
+LATE_FEATURE_GROUPS: dict[str, list[str]] = {"mktmove": list(market.MOVE_COLUMNS)}
+
+__all__ = ["build_features", "FEATURE_GROUPS", "LATE_FEATURE_GROUPS", "feature_columns"]
+
+
+def feature_columns(groups: Iterable[str] | None = None) -> list[str]:
+    """Colonnes des groupes demandés (tous les groupes par défaut, hors ``mktmove``)."""
+    allg = {**FEATURE_GROUPS, **LATE_FEATURE_GROUPS}
+    names = list(FEATURE_GROUPS) if groups is None else list(groups)
+    return [c for g in names for c in allg[g]]
+
+
+def build_features(
+    matches: pd.DataFrame,
+    groups: Iterable[str] | None = None,
+    include_late: bool = False,
+    form_half_life_days: float = form.FORM_HALF_LIFE_DAYS,
+) -> pd.DataFrame:
+    """Features pré-match de chaque match, indexées par ``match_id`` (même ordre que ``matches``).
+
+    groups : sous-ensemble de ``FEATURE_GROUPS`` (défaut : tous). include_late : ajoute ``mktmove_``
+    (cotes de clôture -> à n'utiliser QUE pour un relevé tardif).
+    """
+    t0 = time.perf_counter()
+    wanted = list(FEATURE_GROUPS) if groups is None else list(groups)
+    unknown = set(wanted) - set(FEATURE_GROUPS) - set(LATE_FEATURE_GROUPS)
+    if unknown:
+        raise ValueError(f"groupes inconnus : {sorted(unknown)}")
+    if include_late and "mktmove" not in wanted:
+        wanted.append("mktmove")
+    df = prepare(matches)
+    tm = team_long(df)
+    lgm = league.league_means(df) if {"lg", "ha", "promo"} & set(wanted) else None
+    builders = {
+        "ha": lambda: home_away.compute(df, tm, lgm),
+        "form": lambda: form.compute(df, tm, form_half_life_days),
+        "rest": lambda: rest.compute(df, tm),
+        "ctx": lambda: context.compute(df, tm),
+        "promo": lambda: promoted.compute(df, tm, lgm),
+        "lg": lambda: league.compute(df, lgm),
+        "mkt": lambda: market.compute(df),
+        "mktmove": lambda: market.compute_move(df),
+    }
+    parts = []
+    for g in wanted:
+        tg = time.perf_counter()
+        parts.append(builders[g]())
+        log.debug("groupe %s : %.2fs", g, time.perf_counter() - tg)
+    out = pd.concat(parts, axis=1).astype(float)
+    out.index = pd.Index(df["match_id"].to_numpy(), name="match_id")
+    log.info("build_features : %d matchs, %d colonnes, %.1fs", len(out), out.shape[1], time.perf_counter() - t0)
+    return out
