@@ -20,7 +20,53 @@ def test_ignores_empty_and_placeholders():
 
 
 def test_mask_never_shows_full_key():
-    assert cs.mask("abcdefghijkl") == "abcd…"
+    assert cs.mask("abcdefghijkl") == "*** (12 car.)"  # pas même un préfixe (objection 20)
+
+
+# --------------------------------------------------------------------------- objection 25 (valeurs FACTICES uniquement)
+FAKE = "fake0fake1fake2fake3"
+
+
+def test_detects_key_in_url_query():
+    for txt in (f'u = "https://api.the-odds-api.com/v4/sports/x/odds?markets=h2h&apiKey={FAKE}"\n',
+                f"GET /v4/odds?api_key={FAKE}&x=1\n", f"curl 'https://example.org/q?key={FAKE}'\n",
+                f"requests.get(url, params={{'x': 1}})  # apikey={FAKE}\n"):
+        assert cs.scan_text(txt), txt
+
+
+def test_url_key_needs_16_alnum_chars():
+    assert cs.scan_text("u = '/x?apiKey=short123'\n") == []
+    assert cs.scan_text("monkey=fake0fake1fake2fake3\n") == []  # « key » doit être un mot entier
+    assert cs.scan_text("u = '/x?apiKey=***'\n") == []           # valeur masquée dans un journal
+
+
+def test_ignore_pragma_only_in_file_scan(tmp_path):
+    f = tmp_path / "t.py"
+    f.write_text(f'x = "?apiKey={FAKE}"  # check-secrets: ignore\ny = "?apiKey={FAKE}"\n', encoding="utf-8")
+    assert len(cs.scan([f], root=tmp_path)) == 1
+
+
+def test_works_outside_git_repo(tmp_path, monkeypatch):
+    """Hors dépôt git : repli sur un parcours des fichiers ; .env et /data/ (gitignorés) sont sautés."""
+    (tmp_path / ".gitignore").write_text("/data/\n.env\n__pycache__/\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "client.py").write_text(f'URL = "https://x.org/v4?apiKey={FAKE}"\n', encoding="utf-8")
+    (tmp_path / "src" / "ok.py").write_text("print('rien')\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(f"ODDS_API_KEY={FAKE}\n", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "cache.json").write_text(f'{{"u": "?apiKey={FAKE}"}}', encoding="utf-8")
+    files = cs.tracked_files(staged=False, root=tmp_path)  # pas de .git ici : git échoue -> parcours
+    rel = sorted(p.relative_to(tmp_path).as_posix() for p in files)
+    assert rel == [".gitignore", "src/client.py", "src/ok.py"]
+    found = cs.scan(files, root=tmp_path)
+    assert [(p, n) for p, n, _m in found] == [("src/client.py", "apiKey")]
+    assert FAKE not in repr(found) and "fake" not in repr(found)  # jamais la valeur, pas même un préfixe
+    monkeypatch.setattr(cs.shutil, "which", lambda name: None)    # git absent : même repli
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in cs.tracked_files(False, root=tmp_path)) == rel
+
+
+def test_repository_scan_without_git_is_clean():
+    assert cs.scan(cs.walk_files()) == []
 
 
 @pytest.mark.skipif(shutil.which("git") is None or not (ROOT / ".git").exists(), reason="pas de dépôt git")
@@ -38,4 +84,4 @@ def test_ignores_code_assignments():
 
 def test_ignores_variable_name_references():
     assert cs.scan_text('KEY_NAME = "API_FOOTBALL_KEY"\n') == []
-    assert cs.scan_text("ODDS_API_KEY=fake0fake1fake2\n") != []
+    assert cs.scan_text("ODDS_API_KEY=fake0fake1fake2\n") != []  # check-secrets: ignore

@@ -78,6 +78,28 @@ def leagues_playing(fixtures: pd.DataFrame, day: str) -> dict[str, int]:
     return {str(k): int(v) for k, v in n.items()}
 
 
+def calendar(fx: pd.DataFrame | None, con=None) -> pd.DataFrame:
+    """Calendrier de contrôle des appariements (objection 18) : matchs à venir de fixtures.csv
+    (football-data) + ``af_fixtures`` (API-Football, base principale attachée sous ``fd`` ou base
+    directe), au format league, date (Londres), home_team, away_team (noms canoniques)."""
+    cols = ["league", "date", "home_team", "away_team"]
+    parts = []
+    if fx is not None and not fx.empty:
+        parts.append(fx[cols].astype(str))
+    if con is not None:
+        for table in ("fd.af_fixtures", "af_fixtures"):
+            try:
+                af = pd.read_sql_query(f"SELECT league, date_london AS date, home_team, away_team FROM {table} "
+                                       "WHERE home_team IS NOT NULL AND away_team IS NOT NULL", con)
+            except Exception:  # noqa: BLE001 - table absente
+                continue
+            parts.append(af.astype(str))
+            break
+    if not parts:
+        return pd.DataFrame(columns=cols)
+    return pd.concat(parts, ignore_index=True).drop_duplicates().reset_index(drop=True)
+
+
 def refresh_current_season(client: PoliteClient | None = None, offline: bool = False) -> pd.DataFrame:
     """Résultats de la saison en cours (CSV re-téléchargés sauf ``offline``)."""
     frames = []

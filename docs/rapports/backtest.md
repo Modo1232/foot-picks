@@ -1,5 +1,21 @@
 # Rapport BACKTEST v1 (29/11/2026) — l'outil ne place jamais de pari
 
+> **Corrections après audit (objections 15–25, phase 3 ; 30/11/2026, agent BACKTEST)**
+> - **15 (majeur) — corrigée.** La CLV positive du « filtre seul » et des variantes v2 était un artefact de la dévigoration
+>   proportionnelle sur cotes longues. Toute MESURE (CLV, proba équitable de clôture, référence du filtre CLV en backtest et
+>   `consensus_fair_probs` en direct, CLV du go/no-go) utilise désormais « power » (`metrics.devig_method: power`) ; la
+>   proportionnelle reste affichée en sensibilité. **C'est une correction de mesure, pas un réglage** : aucune autre règle ni aucun
+>   paramètre n'a changé (journal : `correction_mesure`). Fonctions exportées pour le direct : `footpicks.backtest.metrics.clv_from_close`,
+>   `fair_probs`, `devig_method` (branchement dans `picks/settle` : agent PROPOSITIONS).
+> - **16 (majeur) — corrigée / documentée.** « Sans marché · FR simulée » (+9,6 %) : artefact (0 pari gagné sur 18, cote moyenne 15,1 ;
+>   power : +0,07 %). Lignes FR simulée à cote moyenne > 6 marquées « artefact de simulation » dans le HTML.
+> - **17, 18, 20, 21, 25 — traitées par l'agent PROPOSITIONS** (`picks/`, `cli.py`, `data/`, `scripts/`). 18 et 20 : tests d'audit passés, xfail retirés.
+> - **19 (mineur) — corrigée.** 0,775 venait de DC et GBM v1 ; ré-estimé sur le mélange v2 (2223 + pseudo-test, paires du même relevé) :
+>   0,996 [0,881 ; 1,118], produit non rejeté ; config mise à jour ; combinés toujours désactivés.
+> - **22 (mineur) — corrigée.** Tri stable (date, match_id) dans Dixon-Coles ; test : une saison est identique bit à bit avec ou sans saisons futures ; xfail retiré.
+> - **23 (mineur) — documentée.** La décision sur les absences (`abs_` rejeté) a regardé le pseudo-test (2324 → 2425).
+> - **24 (mineur) — corrigée.** Doublons retirés avant Holm : 14 variantes v2 distinctes sur 42.
+
 **ARGENT RÉEL : NON.** Aucune variante n'est significative après correction de Holm (0/18 en holdout, 0/12 en validation).
 La CLV moyenne est négative partout (≈ −5 à −7 % pour le mélange) : les cotes prises sont moins bonnes que la clôture équitable.
 Le ROI positif du holdout (+14,3 %) repose sur 60 petites mises (18,50 € misés au total) et son IC95 contient largement 0.
@@ -87,6 +103,8 @@ refus, `--force` journalisé, HTML et résumé < 30 lignes.
   choisies pour leur edge est rejeté : 22 % de « deux gagnantes » en moins que prévu (blend + FR simulée : 0,62 [0,32 ; 0,99] ; DC 0,67-0,70 ;
   GBM 0,83-0,85 ; blend + Bet365 1,05 [0,91 ; 1,19]). C'est la malédiction du vainqueur (p surestimée sur chaque jambe), au carré dans un combiné.
   D'où, en config : `product_rejected: true, joint_ratio: 0.775` (valeur du test, pas réglée sur un ROI).
+  **Objection 19 (30/11/2026)** : ce 0,775 était estimé sur DC et GBM v1 (6 couples à poids égal, probas v1, paires « même date »), pas sur le modèle utilisé ;
+  ré-estimé sur le mélange v2 (2223-2425, paires du même relevé, `python -m footpicks.backtest.combos --v2`) : 0,996 [0,881 ; 1,118] → config `product_rejected: false, joint_ratio: 0.996`.
 - **−71 % des combinés v1 (holdout, lecture des résultats figés)** : 6 combinés, 1,20 € misés, 1 gagné, −0,85 €. Avec les probas du marché,
   on attendait 1,55 gagné et P(≤ 1 gagné) = 51 % (41 % avec le modèle) : **le chiffre est du bruit**. La structure est ailleurs : double marge
   ⇒ espérance ≈ (1/1,065)² − 1 ≈ −12 %, plus la surestimation du modèle ci-dessus. (Les « 8 paris » à −70,9 % sont la variante principale en janv-mai 2026, autre sujet.)
@@ -98,37 +116,53 @@ refus, `--force` journalisé, HTML et résumé < 30 lignes.
 - **Horloge** (`backtest.group_by: cutoff`) : une décision par relevé (`info_cutoff`, ven./mar. 12:00) avec tous les matchs de la fenêtre ; bankroll = paris dont
   `result_time` < relevé ; plafonds par relevé (donc ≤ 4 propositions/semaine) ; `group_by: date` reproduit la v1. Essais consignés dans `docs/essais/configurations.jsonl`.
 
-## v2 — résultats (30/11/2026 ; `PYTHONPATH=src python -m footpicks.backtest.v2 run` ; rapport `docs/backtest_v2.html`)
-**ARGENT RÉEL : NON. La v2 ne bat pas le marché.** 0 variante v2 significative après Holm (42 variantes) ; en pseudo-test, la CLV des
-propositions Bet365 v2 (mélange −1,0 % [−4,0 ; +2,0], sans marché +0,5 % [−2,0 ; +2,9]) est sous le seuil go/no-go de +1 %, IC95 contenant 0,
-et pas meilleure que le **filtre CLV seul, sans modèle** (+0,4 %, 157 sélections). Le modèle sans marché perd ≈ 20·10⁻³ de log loss contre Pinnacle partout.
-- Protocole : `predict_walk_forward(version="v1")` (mélange v1.1) contre `version="v2"` (`blend_` et `nomkt_`) sur les **mêmes match_id** (5 330 + 1 752),
-  règles v2 de config.yaml pour tous (rien réglé), cotes FR simulée / Bet365 réelle / repli moyenne, chaque période part de 100 €, IC par bootstrap des relevés.
-  Lancement unique journalisé (`backtest_v2` ×3, `holdout` ×1 pour 2526, + 2 lignes de diagnostic CLV) ; 2526 relue = **GRILLÉE** (`LECTURE_V2` dans `holdout_run.log`).
+## v2 — résultats après audit (30/11/2026 ; `PYTHONPATH=src python -m footpicks.backtest.v2 run` ; rapport `docs/backtest_v2.html`)
+**ARGENT RÉEL : NON. La v2 ne bat pas le marché.** Mesure « power » (objection 15) ; règles et paramètres inchangés ; probas en cache
+(aucun réentraînement). 0 variante v2 significative après Holm (14 variantes distinctes, 42 avant dédoublonnage). En pseudo-test, la CLV
+power des propositions Bet365 v2 est négative (mélange −4,3 % [−10,8 ; +1,4], 6 paris ; sans marché −1,0 % [−11,4 ; +9,8], 5 paris),
+sous le seuil go/no-go de +1 %. **Le « filtre seul +0,4 % » du rapport précédent était un artefact de la méthode proportionnelle
+(power : −4,45 %**, 1 638 sélections Bet365 1617-2425, calcul de l'auditeur ; mêmes sélections du pseudo-test : −5,1 %). Le modèle sans marché perd
+≈ 20·10⁻³ de log loss contre Pinnacle partout (inchangé).
+- Protocole : `predict_walk_forward(version="v1")` contre `version="v2"` (`blend_`, `nomkt_`) sur les **mêmes match_id** (5 330 + 1 752),
+  règles v2 de config.yaml, cotes FR simulée / Bet365 / repli moyenne, 100 € par période, IC par bootstrap des relevés. Lancement journalisé
+  (`backtest_v2` ×3, `holdout` ×1 pour 2526 = **GRILLÉE**). Le recalcul a été lancé deux fois (11:31, 11:33) : le premier comptait les doublons
+  parmi les « significatives » et n'avait pas de plancher de p-valeur (2 variantes à 1 et 5 paris données significatives à tort) ; seul le second est
+  retenu (note dans `correction_mesure`).
+- **p-valeur** : plancher 0,5^D (test du signe, D = relevés) ajouté au bootstrap ; sans lui, un seul pari gagnant (2526, sans marché, cote 5,5) sortait p = 10⁻⁴.
+  Négligeable dès 14 relevés (v1 et l'ancien v2 non concernés).
 
 | Log loss 1X2 (Brier) | Mélange v1 | Mélange v2 | Sans marché v2 | Pinnacle ouv. | Pinnacle clô. |
 |---|---|---|---|---|---|
 | Validation 2223 (1 826) | 0,9783 | 0,9786 (0,5826) | 0,9966 (0,5943) | 0,9775 (0,5818) | 0,9749 (0,5802) |
 | Pseudo-test 2324-2425 (3 504) | 0,9574 | 0,9570 (0,5686) | 0,9796 (0,5838) | 0,9593 (0,5700) | 0,9565 (0,5681) |
 | 2526 GRILLÉE (898 avec Pinnacle) | 0,9598 | 0,9603 (0,5714) | 0,9834 (0,5854) | 0,9628 (0,5725) | 0,9641 (0,5736) |
-O/U 2,5 pseudo-test : mélange v2 0,6671 = Pinnacle ouverture 0,6671 > clôture 0,6637 ; sans marché 0,6737. v1 et v2 (mélanges) sont indiscernables.
+(Inchangées : la correction ne touche que la mesure des paris.)
 
-| Bet365 réelle, simples | Validation 2223 | Pseudo-test 2324-2425 | 2526 GRILLÉE |
+| Bet365 réelle, simples : n (gagnés) / ROI / **CLV power [IC95]** / CLV prop. | Validation 2223 | Pseudo-test 2324-2425 | 2526 GRILLÉE |
 |---|---|---|---|
-| Mélange v1 : n / ROI / CLV | 31 / −25,6 % / +0,2 % | 48 / −13,3 % / +0,2 % | 16 / +50,0 % / +5,1 % |
-| Mélange v2 : n / ROI [IC95] / CLV [IC95] | 28 / −15,1 % [−100 ; +110] / +2,5 % [−3,2 ; +8,4] | 69 / +6,9 % [−51 ; +70] / −1,0 % [−4,0 ; +2,0] | 18 / +76,0 % [−100 ; +261] / +3,3 % [−2,6 ; +10,3] |
-| Sans marché v2 | 39 / +89,1 % [−13 ; +196] / +2,2 % | 100 / −3,0 % [−47 ; +49] / +0,5 % | 44 / −33,0 % / −0,1 % |
-| Filtre CLV seul, sans modèle (CLV) | +1,5 % (65) | +0,4 % (157) | +1,8 % (74) |
-Bankrolls finales 84,5 € à 140 € ; pires séries 7 à 19 paris perdants ; mois rentables 20 à 67 % ; aucun STOP. 2526 août-déc : v2 7 paris ; janv-mai : 11 paris (GRILLÉE, bruit).
-- **Profil** : le filtre CLV ne laisse passer que des cotes Bet365 longues (cote moyenne 7 à 8, réussite 10-25 %) : ROI ±100 % au hasard.
-  Une CLV positive vient du filtre (Bet365 plus généreux que la moyenne sur quelques cotes), pas du modèle. Toutes sélections Bet365 : CLV ≈ −5,5 % (la marge).
-- **FR simulée** : 0 à 3 propositions pour les mélanges, 18-36 pour le sans marché (anomalies où Pinnacle ouverture ≫ moyenne) ; **repli moyenne : 0** partout (attendu).
-- **Combinés** (variante pré-enregistrée « activés + joint_ratio 0,775 ») : **0 combiné proposé** sur toutes les périodes → identique aux simples.
-- **Ventilation** (HTML) : par championnat et par marché (1X2 / DC / O/U) pour v1, v2, sans marché ; tous les sous-groupes ont < 40 paris.
-- **Absences (diagnostic, mis en évidence)** : matchs couverts de 2425 (1 752 ; 2223 : 0 %, 2324 : 78 %), surcouche ajustée sur 2324, relevé tardif
-  (cotes de clôture, décision par jour). Log loss 1X2 : sans abs_ 0,9635, **avec abs_ 0,9710 (pire)**, Pinnacle ouv. 0,9635 / clô. 0,9606.
-  Paris Bet365 clôture : 16 sans / 14 avec (ROI +33 % / +43 %, CLV +1,5 % / +0,7 %) : échantillon minuscule, aucune conclusion ; abs_ reste exclu.
-- **Tests multiples** : `count_trials()` = 110 lignes au total (dont 87 essais de sélection de modèle) ; Holm sur 42 variantes v2 (3 périodes × 2 modèles
-  × 3 sources × combinés oui/non + 6 absences) : 0 significative. Les sous-périodes de 2526 sont descriptives.
-- Tests : `tests/test_backtest_v2_compare.py` (5 : mêmes match_id v1/v2, étiquette GRILLÉE, règles, Holm v2 seulement, résumé/HTML) ;
-  `tests/test_backtest*.py` : 43 passés. Limites : pas de xG, pas de compos, absences sans date de publication, 2526 grillée, cotes FR simulées, API-Football suspendu.
+| Mélange v1 | 4 (2) / +68 % / **+7,8 %** [+3,6 ; +12,0] / +8,9 % | 4 (0) / −100 % / **−7,2 %** [−16,9 ; −1,6] / −5,3 % | 2 (1) / +83 % / **−8,0 %** / −4,5 % |
+| Mélange v2 | 5 (2) / +86 % / **+5,9 %** [+1,8 ; +12,0] / +7,1 % | 6 (1) / −34 % / **−4,3 %** [−10,8 ; +1,4] / −2,1 % | 2 (1) / +136 % / **−8,0 %** / −4,5 % |
+| Sans marché v2 | 3 (1) / −49 % / **+4,8 %** [−1,7 ; +11,1] / +5,5 % | 5 (3) / +223 % (p 0,031, Holm 0,44) / **−1,0 %** [−11,4 ; +9,8] / +0,4 % | 1 (1) / +450 % / **−2,2 %** / +1,8 % |
+| Filtre CLV seul, sans modèle : power (n) / prop. d'avant l'audit (n) | **+5,2 %** (6) / +1,5 % (65) | **−2,8 %** (11) / +0,4 % (157) ARTEFACT | **−12,8 %** (3) / +1,8 % (74) |
+| Toutes sélections Bet365 (cote ≥ 1,50) : power / prop. | −6,1 % / −5,3 % | −7,0 % / −5,9 % | −6,6 % / −5,4 % |
+- **Lecture** : le filtre mesuré en power est beaucoup plus sévère sur les cotes longues : 1 à 6 propositions par période et par modèle (cote moyenne ≈ 4-5),
+  contre 28 à 100 avant. Avec si peu de paris, ROI et CLV sont du bruit. La CLV positive de la **validation** (5 paris, saison où la v2 a été choisie,
+  optimiste) ne se retrouve pas en pseudo-test (négative pour les trois modèles) ni en 2526. Aucune variante ne passe le seuil de +1 % en pseudo-test.
+- **Sensibilité « avant / après »** (HTML) : les paris du rapport précédent (filtre et clôture proportionnels), remesurés en power sans refaire la simulation :
+  pseudo-test mélange v2 −1,0 % → **−6,0 %**, sans marché +0,5 % → **−5,7 %**, mélange v1 +0,2 % → −4,8 % ; validation sans marché +2,2 % → −2,4 %.
+- **« Sans marché v2 · FR simulée » (+9,6 % [+4,0 ; +17,1] avant l'audit) : artefact.** 0 pari gagné sur 18, cote moyenne 15,1 : la cote FR simulée recopie
+  Pinnacle ouverture, le filtre gardait des lignes où Pinnacle ≫ moyenne et la clôture proportionnelle sous-estimait la cote équitable des outsiders.
+  En power : +0,07 % (validation), −12,3 % en pseudo-test (0 gagné sur 36). Avec le filtre power, cette variante n'a plus aucune proposition ; FR simulée : 0
+  partout sauf 1 pari en 2526 (sans marché) ; **repli moyenne : 0** partout (attendu).
+- **Combinés** (variante « activés ») : 0 combiné proposé → identique aux simples (doublons retirés du Holm). Ratio ré-estimé (objection 19) : 0,996 ;
+  contrôle non journalisé : 0 combiné aussi avec ce ratio.
+- **Absences (diagnostic, relevé tardif, 2425 couverts)** : log loss 1X2 sans abs_ 0,9635, **avec abs_ 0,9710 (pire)** ; paris Bet365 clôture 9 / 7
+  (CLV power −2,2 % / −2,6 %) : échantillon minuscule. **La décision de rejeter abs_ a regardé le pseudo-test** (objection 23 : 2223 n'a aucune
+  couverture, le groupe a été jugé sur 2324 → 2425) ; prudente, mais ces saisons ne sont plus vierges pour abs_.
+- **Tests multiples** : Holm sur 14 variantes v2 distinctes (42 = 3 périodes × 2 modèles × 3 sources × combinés oui/non + 6 absences ; doublons = même
+  suite de paris dans la même période) : 0 significative. `count_trials()` = 120 lignes (dont 87 de sélection de modèle).
+- **Marges FR réelles** (notebook `notebooks/peut_on_battre_winamax_betclic.ipynb`, 55 matchs relevés fin novembre 2026, petit échantillon) :
+  1X2 Betclic ≈ 11 %, Winamax ≈ 14 %, Pinnacle ≈ 4 % : l'hypothèse « FR simulée » à 6,5 % est **optimiste**.
+- Tests : `tests/test_backtest*.py`, `tests/test_models*.py`, `tests/audit` passent. Limites : pas de xG, pas de compos, absences sans date de publication,
+  2526 grillée, cotes FR simulées (construites en proportionnelle, règle de simulation inchangée), probas en cache calculées avant le tri stable de DC
+  (écart ≤ 1,5·10⁻⁴), API-Football suspendu.

@@ -34,6 +34,10 @@ exécution : log loss 1X2 de `nomkt_`. Gain = LL sans − LL avec (×1000, ± e.
 `abs_` sur les mêmes matchs couverts, avec ou sans le groupe : il **dégrade** aussi Pinnacle ouverture (−7,1 ± 2,6) et clôture (−7,7 ± 2,4).
 Causes possibles : surajustement (1 372 matchs d'entraînement) ou dérive. Aucun apport démontré. **Aucun groupe n'est gardé** : le GBM v2 ne reçoit
 que les entrées Dixon-Coles (`params.yaml`, section `v2`, `feature_groups: []`).
+**Note d'audit (objection 23, phase 3) : la décision sur les absences a regardé le pseudo-test.** 2223 n'ayant aucune couverture `abs_`,
+le groupe a été jugé sur 2324 → 2425 (`ablation_couverte`), c'est-à-dire sur des saisons du pseudo-test où « rien n'est réglé ». La décision
+va dans le sens prudent (groupe rejeté), mais 2324-2425 ne sont plus vierges pour `abs_` : une réintroduction future devra être jugée sur des
+données nouvelles (direct). Le diagnostic « relevé tardif » (cotes de clôture, listes compilées après coup) ne doit jamais justifier l'ajout du groupe.
 
 **Modèle sans marché comparé à Pinnacle** (log loss 1X2 ; écart ×1000 ± e.t. ; échantillon commun avec Pinnacle ouverture, clôture et moyenne)
 | Saisons | Sans marché (v2) | − Pin. ouverture | − Pin. clôture | − moyenne marché | Mélange v2 − Pin. ouv. | Mélange v2 − Pin. clô. |

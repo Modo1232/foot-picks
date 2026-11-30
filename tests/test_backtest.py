@@ -12,6 +12,7 @@ from footpicks.backtest import engine, metrics, run
 from footpicks.backtest.engine import CANDIDATE_COLUMNS, build_candidates, evaluate_day_options, propose_day, simulate_flat, simulate_rules
 from footpicks.backtest.staking import StakeRules, kelly_fraction, round_stake, stake_for
 from footpicks.config import load_config
+from footpicks.markets import devig
 
 CFG = load_config()  # configuration v2 réelle (combinés désactivés, filtre CLV, regroupement par relevé)
 RULES = StakeRules.from_config(CFG)
@@ -191,12 +192,17 @@ def test_fr_simulated_odds_and_closing_fair_odds() -> None:
     qc = 1 / r0[["psc_h", "psc_d", "psc_a"]].to_numpy(float)
     pc = qc / qc.sum()
     s0 = s[s["match_id"] == r0["match_id"]].set_index("selection")
-    assert s0.loc["1X", "fair_close"] == pytest.approx(1 / (pc[0] + pc[1]))
+    # objection 15 (audit phase 3) : clôture équitable « power » par défaut, proportionnelle en sensibilité
+    assert s0.loc["1X", "fair_close_prop"] == pytest.approx(1 / (pc[0] + pc[1]))
+    pw = devig(r0[["psc_h", "psc_d", "psc_a"]].to_numpy(float), method="power")
+    assert s0.loc["1X", "fair_close"] == pytest.approx(1 / (pw[0] + pw[1]))
+    assert s0.loc["A", "fair_close"] > s0.loc["A", "fair_close_prop"] or s0.loc["H", "fair_close"] > s0.loc["H", "fair_close_prop"]
     assert not s0["close_fallback"].any()
     s2 = s[s["match_id"] == m.loc[2, "match_id"]].set_index("selection")
     assert s2.loc[["H", "D", "A", "1X"], "close_fallback"].all() and not s2.loc[["O2.5", "U2.5"], "close_fallback"].any()
     qa = 1 / m.loc[2, ["avgc_h", "avgc_d", "avgc_a"]].to_numpy(float)
-    assert s2.loc["H", "fair_close"] == pytest.approx(qa.sum() / qa[0])
+    assert s2.loc["H", "fair_close_prop"] == pytest.approx(qa.sum() / qa[0])
+    assert s2.loc["H", "fair_close"] == pytest.approx(1 / devig(m.loc[2, ["avgc_h", "avgc_d", "avgc_a"]].to_numpy(float), method="power")[0])
     # Bet365 : cotes réelles, pas de double chance ; fr_avg : moyenne du marché partout
     cb, _ = build_candidates(m, pr, "blend_", "b365", 0.065)
     assert not cb["selection"].isin(["1X", "X2", "12"]).any()

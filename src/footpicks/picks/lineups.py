@@ -20,7 +20,17 @@ import pandas as pd
 from footpicks.backtest.engine import clv_mask
 from footpicks.backtest.staking import StakeRules, stake_for
 from footpicks.picks import budget, state
-from footpicks.picks.core import AF_UNAVAILABLE, af_available, eur, min_acceptable_odds, num, offered_books, signed_pct
+from footpicks.picks.core import (
+    AF_UNAVAILABLE,
+    af_available,
+    eur,
+    group_bankroll,
+    group_of,
+    min_acceptable_odds,
+    num,
+    offered_books,
+    signed_pct,
+)
 from footpicks.picks.odds import SEL_OUTCOMES, SnapshotReport, book_odds, fair_probs, latest_odds
 
 log = logging.getLogger("footpicks.picks.lineups")
@@ -51,7 +61,7 @@ def reevaluate(pick: pd.Series, odds: dict, config: dict[str, Any], bankroll: fl
         return {"status": "annulée", "cancel_reason": "cote Winamax/Betclic disparue"}
     best = max(cand, key=cand.get)
     o = float(cand[best])
-    pc = fair_probs(books, exclude=best)
+    pc = fair_probs(books, exclude=best, config=config)
     p_mkt = float(pc[idx]) if len(pc) else np.nan
     p = float(pick["p_model"])
     edge = p * o - 1.0
@@ -96,9 +106,9 @@ def run_lineups(con, config: dict[str, Any], now: pd.Timestamp, *,
     lineups = lineup_fn(pend) if lineup_fn else {}
     rows = latest_odds(con, pend["match_id"].tolist())
     odds = book_odds(rows) if not rows.empty else {}
-    bk = state.bankrolls(con, config)
-    bank = min(bk["real"], bk["fictive"])
+    allp = state.picks_df(con)
     for _, p in pend.iterrows():
+        bank = group_bankroll(allp, config, group_of(str(p["decision_date"])))  # bankroll du relevé (objection 17)
         upd = reevaluate(p, odds, config, bank)
         known, txt = lineups.get(int(p["id"]), (False, AF_UNAVAILABLE))
         upd["lineup"] = txt

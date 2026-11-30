@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 from footpicks.config import ROOT
 
@@ -33,9 +34,59 @@ def _load_dotenv() -> None:
 
 
 def mask(value: str | None) -> str:
+    """Indique qu'une clé est présente SANS en montrer le moindre caractère (objection 20 : même un
+    préfixe de 4 caractères n'est pas masqué par GitHub dans les journaux)."""
     if not value:
         return "(vide)"
-    return value[:4] + "…"
+    return f"*** ({len(value)} car.)"
+
+
+# --------------------------------------------------------------------------- journaux (objection 20)
+# En DEBUG, urllib3 journalise l'URL complète (« GET /v4/...?apiKey=<clé> »). Deux protections :
+# (1) les loggers urllib3/requests sont bridés à WARNING ; (2) un filtre masque toute valeur
+# ``apiKey=``, ``api_key=``, ``key=``, ``token=`` ou ``x-apisports-key`` dans les messages de ces loggers et
+# des loggers ``footpicks``, au cas où un appelant remettrait urllib3 en DEBUG.
+_SECRET_IN_TEXT = re.compile(r"(?i)\b((?:api[_-]?key|key|token|access_token|x-apisports-key)\s*[=:]\s*)[^&\s\"',)]+")
+NOISY_LOGGERS = ("urllib3", "urllib3.connectionpool", "requests", "requests.packages.urllib3")
+
+
+def redact(text: str) -> str:
+    """Remplace la valeur de toute clé passée en paramètre d'URL ou d'en-tête par ``***``."""
+    return _SECRET_IN_TEXT.sub(r"\1***", text)
+
+
+class RedactSecretsFilter(logging.Filter):
+    """Filtre de journalisation : réécrit le message si une clé y apparaît (jamais de rejet)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+        except Exception:  # noqa: BLE001 - message mal formé : on le laisse au handler
+            return True
+        red = redact(msg)
+        if red != msg:
+            record.msg, record.args = red, None
+        return True
+
+
+_FILTER = RedactSecretsFilter()
+
+
+def install_log_redaction() -> None:
+    """Bride urllib3/requests à WARNING et pose le filtre de masquage (idempotent)."""
+    for name in NOISY_LOGGERS:
+        lg = logging.getLogger(name)
+        if lg.level == logging.NOTSET or lg.level < logging.WARNING:
+            lg.setLevel(logging.WARNING)
+        if _FILTER not in lg.filters:
+            lg.addFilter(_FILTER)
+    for name in ("footpicks", "footpicks.data.odds_api", "footpicks.data.api_football"):
+        lg = logging.getLogger(name)
+        if _FILTER not in lg.filters:
+            lg.addFilter(_FILTER)
+    for h in logging.getLogger().handlers:  # handlers déjà posés (basicConfig) : dernier rempart
+        if _FILTER not in h.filters:
+            h.addFilter(_FILTER)
 
 
 def get_key(name: str, required: bool = True) -> str | None:

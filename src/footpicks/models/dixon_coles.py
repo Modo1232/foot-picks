@@ -291,7 +291,10 @@ def _walk_forward_league(
 ) -> pd.DataFrame:
     df = league_df.copy()
     df["_d"] = pd.to_datetime(df["date"]).dt.normalize()
-    df = df.sort_values("_d")
+    # Tri STABLE avec clé de départage (objection 22) : l'ordre des matchs d'une même date ne dépend
+    # plus de la longueur du tableau, donc les probas d'une saison ne dépendent pas des saisons
+    # futures chargées (sinon écarts ~1e-6 dus à l'ordre des sommes).
+    df = df.sort_values(["_d", "match_id"], kind="mergesort") if "match_id" in df.columns else df.sort_values("_d", kind="mergesort")
     if mode == "snapshot":
         return _walk_forward_league_snapshot(df, xi, w_xg, l2, new_team_offset, max_history_days, min_train_matches)
     if mode != "date":

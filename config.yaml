@@ -24,11 +24,16 @@ picks:
     enabled: false
     # Si activés : proba du combiné = produit × min(1, joint_ratio) quand le test d'indépendance
     # (validation 2223-2425, jamais 2526) rejette l'indépendance ; sinon produit + avertissement.
-    # Valeurs recopiées du test (python -m footpicks.backtest.combos), pas réglées sur un ROI.
-    # Test du 29/11/2026 (2223-2425, 141 544 paires) : entre matchs, dépendance NON rejetée (ratio
-    # marché 0,978 [0,940 ; 1,014]) ; mais produit des p modèle rejeté : 0,775 [0,745 ; 0,804].
-    independence: {product_rejected: true, joint_ratio: 0.775, dependence_rejected: false,
-                   source: "python -m footpicks.backtest.combos, validation 2223-2425"}
+    # Valeurs recopiées du test, pas réglées sur un ROI.
+    # Objection 19 (audit phase 3) : l'ancienne valeur 0,775 [0,745 ; 0,804] était estimée sur DC et
+    # GBM v1 (6 couples modèle × cotes à poids égal, probas v1 d'avant l'horloge v1.1, paires « même
+    # date »), pas sur le modèle utilisé. Ré-estimée le 30/11/2026 sur le MÉLANGE v2, validation 2223
+    # + pseudo-test 2324-2425 (jamais 2526), paires du même relevé, 19 563 paires :
+    # ratio obs/attendu 0,996 [0,881 ; 1,118] -> produit NON rejeté (correction = ×1, avertissement).
+    # (python -m footpicks.backtest.combos --v2 ; data/backtest/independence_v2.json)
+    independence: {product_rejected: false, joint_ratio: 0.996, dependence_rejected: false,
+                   joint_ratio_v1_dc_gbm: 0.775,
+                   source: "python -m footpicks.backtest.combos --v2, mélange v2, 2223-2425, paires même relevé"}
   clv_filter:                # v2 : la cote proposée doit battre la proba équitable du MARCHÉ
     enabled: true
     # cote > 1 / p_marché_équitable × (1 + min_market_edge), en plus de edge modèle > min_edge.
@@ -52,9 +57,16 @@ picks:
 backtest:
   fr_margin: 0.065           # marge moyenne simulée Winamax/Betclic
   group_by: cutoff           # v2 : décisions et bankroll par relevé (info_cutoff) ; "date" = v1
+metrics:
+  # Dévigoration des MESURES : CLV, proba équitable de clôture, consensus du filtre CLV
+  # (backtest : moyenne avg_* ; direct : consensus_fair_probs) et référence go/no-go.
+  # « power » depuis l'audit phase 3 (objections 15-16) : la proportionnelle surestime les
+  # outsiders et gonflait la CLV des cotes longues. Correction de MESURE, pas un réglage ;
+  # la proportionnelle reste affichée en sensibilité (rapport v2, notebook).
+  devig_method: power
 go_no_go:
   min_live_picks: 150
-  min_mean_clv: 0.01
+  min_mean_clv: 0.01         # CLV mesurée avec metrics.devig_method (power)
 http:
   min_seconds_between_requests: 3.0
   user_agent: "foot-picks/0.1 (research project)"

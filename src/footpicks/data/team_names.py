@@ -69,6 +69,80 @@ def best_match(name: str, norm_candidates: dict[str, str], cutoff: float = 0.6) 
     return None, ""
 
 
+# --------------------------------------------------------------------------- appariement SÛR (objection 18)
+# Toponymes partagés par plusieurs clubs (forme normalisée) : un tel mot ne suffit JAMAIS à apparier
+# (« Paris Saint-Germain » -> Paris FC, « Inter Milan » -> Milan, « Sheffield Wednesday » -> Sheffield United).
+SHARED_TOPONYMS = frozenset({
+    "paris", "milan", "man", "manchester", "sheffield", "madrid", "london", "bristol", "birmingham", "nott",
+    "nottingham", "glasgow", "lisbon", "lisboa", "rome", "roma", "turin", "torino", "genoa", "genova", "sevilla",
+    "seville", "munich", "munchen", "berlin", "hamburg", "barcelona", "valencia", "liverpool", "verona",
+})
+# Mots « de remplissage » : ne portent pas l'identité d'un club (ils peuvent rester non appariés).
+FILLER = frozenset({"united", "city", "town", "real", "st", "ath", "inter", "sporting", "olympique", "stade",
+                    "club", "racing", "deportivo", "hotspur", "albion", "wanderers", "rovers", "county",
+                    "and", "fc", "cf", "ac", "as", "sc", "afc"}) | frozenset(_STOP)
+
+
+def _toks(norm: str) -> set[str]:
+    return set(norm.split())
+
+
+def _shared_toponyms(norm_candidates: dict[str, str]) -> set[str]:
+    """Toponymes fixes + mots présents dans au moins deux candidats (ex. « paris » : Paris SG et Paris FC)."""
+    seen: Counter = Counter()
+    for k in norm_candidates:
+        seen.update(_toks(k))
+    return set(SHARED_TOPONYMS) | {t for t, n in seen.items() if n >= 2}
+
+
+def is_bare_toponym(name: str, norm_candidates: dict[str, str] | None = None) -> bool:
+    """Le nom ne contient que des toponymes partagés et des mots de remplissage (« Paris FC », « AC Milan »,
+    « Real Madrid ») : jamais apparié par normalisation, inclusion de mots ou difflib."""
+    topo = _shared_toponyms(norm_candidates or {})
+    return not (_toks(normalize(name)) - topo - FILLER)
+
+
+def best_match_safe(name: str, norm_candidates: dict[str, str], cutoff: float = 0.6) -> tuple[str | None, str]:
+    """Comme ``best_match`` mais SÛR (objection 18) :
+
+    * un nom réduit à un toponyme partagé (+ remplissage) n'est jamais apparié automatiquement ;
+    * égalité après normalisation, inclusion de mots et difflib exigent un mot commun INFORMATIF
+      (ni toponyme partagé, ni remplissage) ;
+    * inclusion de mots : aucun mot restant ne doit appartenir à un AUTRE candidat (mot « non expliqué »).
+    Le résultat reste un alias à vérifier (``verified=0``) : il ne sert jamais à une proposition."""
+    nn = normalize(name)
+    toks = _toks(nn)
+    topo = _shared_toponyms(norm_candidates)
+    informative = toks - topo - FILLER
+    if not informative:
+        return None, "toponyme"
+    if nn in norm_candidates:
+        return norm_candidates[nn], "normalized"
+    others_tokens: dict[str, set[str]] = {k: set().union(*(_toks(o) for o in norm_candidates if o != k))
+                                          for k in norm_candidates}
+    sub = []
+    for k, v in norm_candidates.items():
+        kt = _toks(k)
+        if not k or not (kt <= toks or toks <= kt):
+            continue
+        if not ((kt & toks) - topo - FILLER):
+            continue
+        rest = (toks ^ kt) - FILLER
+        if rest & others_tokens[k]:
+            continue
+        sub.append(v)
+    if len(sub) == 1:
+        return sub[0], "tokens"
+    if len(sub) > 1:
+        return None, "ambigu"
+    pool = [k for k in norm_candidates if (_toks(k) & toks) - topo - FILLER]
+    m = difflib.get_close_matches(nn, pool, n=2, cutoff=cutoff)
+    if len(m) == 1 or (len(m) == 2 and difflib.SequenceMatcher(None, nn, m[0]).ratio()
+                       - difflib.SequenceMatcher(None, nn, m[1]).ratio() > 0.1):
+        return norm_candidates[m[0]], "fuzzy"
+    return None, ""
+
+
 @dataclass(frozen=True)
 class Alias:
     source: str
@@ -168,6 +242,49 @@ def propose_aliases(
                 else:
                     unresolved.append((league, season, n))
     return list(out.values()), unresolved
+
+
+def verified_map(aliases: list[Alias], sources: tuple[str, ...] = ("odds_api", "api_football")
+                 ) -> dict[tuple[str, str], str]:
+    """{(championnat, nom source): canonique} des SEULS alias vérifiés à la main (``verified=1``)."""
+    return {(a.league, a.source_name): a.canonical for a in aliases if a.source in sources and a.verified}
+
+
+def mapping_is_safe(league: str, source_name: str, canonical: str, verified: dict[tuple[str, str], str]) -> bool:
+    """Un appariement peut servir à une PROPOSITION ssi le nom est identique au nom canonique ou s'il
+    existe un alias vérifié (``verified=1``) vers ce même nom canonique (objection 18, règle 1)."""
+    if not source_name or not canonical:
+        return False
+    if source_name == canonical:
+        return True
+    return verified.get((league, source_name)) == canonical
+
+
+def set_verified(path: Path, source: str, league: str, source_name: str, canonical: str | None = None,
+                 verified: bool = True) -> bool:
+    """Marque un alias vérifié (ou le corrige vers ``canonical``) après relecture humaine."""
+    al = read_aliases(path)
+    out, hit = [], False
+    for a in al:
+        if (a.source, a.league, a.source_name) == (source, league, source_name):
+            hit = True
+            a = Alias(a.source, a.league, a.source_name, canonical or a.canonical,
+                      "manual" if canonical and canonical != a.canonical else a.method, verified)
+        out.append(a)
+    if not hit and canonical:
+        out.append(Alias(source, league, source_name, canonical, "manual", verified))
+        hit = True
+    if hit:
+        write_aliases(out, path)
+    return hit
+
+
+def remove_alias(path: Path, source: str, league: str, source_name: str) -> bool:
+    al = read_aliases(path)
+    keep = [a for a in al if (a.source, a.league, a.source_name) != (source, league, source_name)]
+    if len(keep) != len(al):
+        write_aliases(keep, path)
+    return len(keep) != len(al)
 
 
 def alias_map(aliases: list[Alias], source: str = "understat") -> dict[tuple[str, str], str]:

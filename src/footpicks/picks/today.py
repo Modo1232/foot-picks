@@ -1,10 +1,13 @@
-"""``python -m footpicks today`` : relevé des cotes du jour, prédiction, 0 à 2 propositions.
+"""``python -m footpicks today`` : relevé des cotes, prédiction, 0 à 2 propositions PAR RELEVÉ.
 
-Étapes : (1) championnats qui jouent ce jour (fixtures.csv football-data, gratuit) ; (2) relevé
-horodaté The Odds API de ces seuls championnats, coût calculé avant chaque appel, réserve gardée
-pour les ``lineups`` ; (3) probas du modèle figé (v2 par défaut) ; (4) règles v2 du backtest
-(``evaluate_day_options``) : combinés désactivés, filtre CLV face au consensus sans marge hors
-bookmaker proposé, cote ≥ 1,50, Kelly 1/4, 2 €/4 €, STOP à 50 €. L'outil ne place jamais de pari.
+Étapes : (1) championnats qui jouent dans la fenêtre du relevé (fixtures.csv football-data, gratuit) ;
+(2) relevé horodaté The Odds API de ces seuls championnats, coût calculé avant chaque appel, réserve
+gardée pour les ``lineups`` ; (3) noms appariés sûrs uniquement (alias vérifiés, injectivité, calendrier) ;
+(4) probas du modèle figé (v2 par défaut) ; (5) règles v2 du backtest (``evaluate_day_options``) avec
+la cadence du backtest (objection 17) : une décision par relevé ``info_cutoff`` (ven. 12:00 : ven.→lun. ;
+mar. 12:00 : mar.→jeu.), 2 propositions / 4 € par relevé (jours précédents du relevé compris),
+bankroll du début du relevé, filtre CLV face au consensus sans marge hors bookmaker proposé (même
+dévigoration que le backtest), cote ≥ 1,50, Kelly 1/4, STOP à 50 €. L'outil ne place jamais de pari.
 """
 from __future__ import annotations
 
@@ -13,13 +16,16 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from footpicks.backtest.engine import evaluate_day_options
+from footpicks.backtest.engine import DayDecision, evaluate_day_options
 from footpicks.data.leagues import CURRENT_SEASON
+from footpicks.data.odds_api import safe_events
+from footpicks.data.team_names import ALIASES_CSV
 from footpicks.picks import budget, state
 from footpicks.picks.core import (
     adjusted_config,
@@ -28,14 +34,19 @@ from footpicks.picks.core import (
     eur,
     factors,
     go_no_go,
+    group_bankroll,
+    group_caps,
+    group_days,
+    group_of,
     live_candidates,
     min_acceptable_odds,
     num,
     pct,
+    picks_of_group,
     selection_label,
     signed_pct,
 )
-from footpicks.picks.odds import SnapshotReport, book_label, book_odds, events_on, latest_odds, model_market_inputs
+from footpicks.picks.odds import SnapshotReport, book_label, book_odds, events_between, latest_odds, model_market_inputs
 
 log = logging.getLogger("footpicks.picks.today")
 
@@ -59,6 +70,7 @@ class TodayResult:
     n_candidates: int = 0
     n_clv_rejected: int = 0
     credits_left: int | None = None
+    group: pd.Timestamp | None = None
 
 
 def paris_time(iso_utc: str | None, fmt: str = "%H:%M") -> str:
@@ -72,27 +84,47 @@ def run_today(con, config: dict[str, Any], day: str, now: pd.Timestamp, *,
               snapshot_fn: Callable[[list[str], int], SnapshotReport] | None,
               leagues_today: dict[str, int] | None,
               predict_fn: Callable[[pd.DataFrame], pd.DataFrame],
-              prudent: bool = False, version: str = "v2") -> TodayResult:
+              prudent: bool = False, version: str = "v2",
+              calendar: pd.DataFrame | None = None, aliases_csv: Path = ALIASES_CSV) -> TodayResult:
     """Cœur testable sans réseau : ``snapshot_fn(leagues, allowed_credits)`` relève les cotes (ou
-    None : pas d'appel), ``predict_fn(upcoming)`` renvoie les probas (dc_/gbm_/pin_/blend_)."""
+    None : pas d'appel), ``predict_fn(upcoming)`` renvoie les probas (dc_/gbm_/pin_/blend_).
+
+    Mêmes règles que le backtest v2 (objection 17) : la décision porte sur les matchs du RELEVÉ du jour
+    ``day`` (``info_cutoff`` : ven. 12:00 pour ven.→lun., mar. 12:00 pour mar.→jeu.) encore à venir ;
+    plafonds de 2 propositions / 4 € par relevé, propositions des jours précédents du même relevé
+    comprises ; bankroll = celle du début du relevé. ``calendar`` (league, date, home_team, away_team) :
+    un match absent du calendrier, ou apparié par un alias non vérifié, est écarté (objection 18)."""
     bk = state.bankrolls(con, config)
-    decision_bk = min(bk["real"], bk["fictive"])
     picks_all = state.picks_df(con)
+    group = group_of(day)
+    days = [d for d in group_days(group) if d >= day]
+    group_bk = group_bankroll(picks_all, config, group)
     gng = go_no_go(picks_all, config)
-    res = TodayResult(day=day, proposals=pd.DataFrame(), earlier=pd.DataFrame(), bankrolls=bk, banner=banner(gng))
-    earlier = picks_all[(picks_all["decision_date"] == day) & picks_all["status"].isin(state.ACTIVE)] \
-        if not picks_all.empty else picks_all
-    res.earlier = earlier
+    res = TodayResult(day=day, proposals=pd.DataFrame(), earlier=pd.DataFrame(), bankrolls=bk | {"group": group_bk},
+                      banner=banner(gng))
+    emitted = picks_of_group(picks_all, group)
+    res.earlier = emitted[emitted["status"].isin(state.ACTIVE)] if not emitted.empty else emitted
+    res.group = group
     stop = float(config["bankroll"]["stop_loss_level"])
-    if decision_bk <= stop:
+    decision_bk = group_bk
+    if group_bk <= stop or bk["real"] <= stop:
         res.stopped = True
-        res.messages.append(f"STOP : bankroll {eur(decision_bk)} ≤ {eur(stop)}. Plus aucune proposition (arrêt définitif).")
+        res.messages.append(f"STOP : bankroll {eur(min(group_bk, bk['real']))} ≤ {eur(stop)}. Plus aucune proposition "
+                            "(arrêt définitif).")
+        return res
+    n_left, stake_left, taken = group_caps(picks_all, config, group)
+    res.messages.append(f"Relevé du {group.strftime('%d/%m %H:%M')} (Londres) : matchs du {days[0] if days else day} "
+                        f"au {group_days(group)[-1]} ; {len(emitted)} proposition(s) déjà émise(s) pour ce relevé, "
+                        f"bankroll de décision {eur(decision_bk)}.")
+    if n_left <= 0 or stake_left < 0.1:
+        res.messages.append("Plafonds du relevé atteints (2 propositions / 4 € par relevé) : aucun relevé de cotes, "
+                            "aucune nouvelle proposition.")
         return res
 
     # (1)-(2) relevé des cotes des championnats qui jouent
     leagues = list(leagues_today) if leagues_today else list(config["leagues"])
     if leagues_today == {}:
-        res.messages.append("fixtures.csv : aucun match des 5 championnats ce jour-là (aucun appel The Odds API).")
+        res.messages.append("fixtures.csv : aucun match des 5 championnats dans la fenêtre (aucun appel The Odds API).")
         leagues = []
     if snapshot_fn is not None and leagues:
         st = budget.odds_status(con, config, now.to_pydatetime())
@@ -103,19 +135,27 @@ def run_today(con, config: dict[str, Any], day: str, now: pd.Timestamp, *,
     res.credits_left = st.remaining
 
     rows = latest_odds(con, leagues=leagues or None)
-    events = events_on(rows, day)
+    if not rows.empty:
+        rows = rows[rows["match_id"].str.split("_").str[1].isin(days)]
+    rows, dropped = safe_events(rows, calendar, aliases_csv)
+    for d in dropped:
+        extra = (f" ({d['source_name']} -> {d['canonical']}, à vérifier : python -m footpicks aliases --review)"
+                 if d.get("source_name") else "")
+        res.messages.append(f"AVERTISSEMENT : {d['match_id']} écarté : {d['raison']}{extra}")
+        log.warning("match écarté %s : %s%s", d["match_id"], d["raison"], extra)
+    events = events_between(rows, days)
     if not events.empty:
         events = events[pd.to_datetime(events["commence_utc"], utc=True) > now]
     res.n_matches = len(events)
     if events.empty:
-        res.messages.append("Aucun match à venir avec des cotes Winamax/Betclic relevées pour ce jour.")
+        res.messages.append("Aucun match à venir du relevé avec des cotes Winamax/Betclic relevées et un appariement sûr.")
         return res
     odds = book_odds(rows)
 
     # (3) modèle
     up = events.copy()
     up["season"] = CURRENT_SEASON
-    up["date"] = day
+    up["date"] = up["match_id"].str.split("_").str[1]
     mk = pd.DataFrame([model_market_inputs(odds, m) for m in up["match_id"]], index=up.index)
     up = pd.concat([up, mk], axis=1)
     probs = predict_fn(up)
@@ -123,52 +163,69 @@ def run_today(con, config: dict[str, Any], day: str, now: pd.Timestamp, *,
         res.messages.append("Modèle : aucune proba calculable (historique insuffisant ou équipes inconnues).")
         return res
 
-    # (4) règles v2 avec les plafonds restants de la journée
+    # (4) règles v2 avec les plafonds restants du relevé
     cands, side = live_candidates(events, probs, odds, config)
-    taken = set(earlier["match_id"]) if not earlier.empty else set()
+    out, dec = propose(con, config, cands, side, now, version, probs=probs, rows=rows)
+    if dec is not None:
+        res.n_candidates, res.n_clv_rejected, res.stopped = dec.n_candidates, dec.n_clv_rejected, dec.stopped
+    res.proposals = pd.DataFrame(out)
+    if prudent:
+        proposed = {(r["match_id"], r["selection"]) for r in out}
+        if not res.earlier.empty:
+            proposed |= set(zip(res.earlier["match_id"], res.earlier["selection"]))
+        res.prudent = prudent_list(cands, side, config, proposed)
+    state.log_run(con, "today", res.snapshot.credits if res.snapshot else 0,
+                  f"{day}: {len(out)} proposition(s), {res.n_matches} matchs, relevé {group:%Y-%m-%d %H:%M}")
+    return res
+
+
+def propose(con, config: dict[str, Any], cands: pd.DataFrame, side: dict, now: pd.Timestamp, version: str = "v2",
+            probs: pd.DataFrame | None = None, rows: pd.DataFrame | None = None) -> tuple[list[dict[str, Any]], Any]:
+    """Décision du live pour des candidats (colonnes ``CANDIDATE_COLUMNS``) d'UN relevé : plafonds et
+    bankroll du relevé, puis ``evaluate_day_options`` du backtest, puis enregistrement. Fonction partagée
+    par ``run_today`` et le test d'équivalence live = ``simulate_rules`` (objection 17)."""
+    if cands.empty:
+        return [], None
+    groups = {group_of(d) for d in cands["date"].astype(str)}
+    if len(groups) != 1:
+        raise ValueError(f"candidats de plusieurs relevés : {sorted(groups)}")
+    group = groups.pop()
+    picks_all = state.picks_df(con)
+    n_left, stake_left, taken = group_caps(picks_all, config, group)
+    bank = group_bankroll(picks_all, config, group)
+    bk = state.bankrolls(con, config)
+    stop = float(config["bankroll"]["stop_loss_level"])
+    if bank <= stop or bk["real"] <= stop:
+        return [], DayDecision([], "STOP", stopped=True)
     cands = cands[~cands["match_id"].isin(taken)]
-    n_left = int(config["picks"]["max_per_day"]) - len(earlier)
-    stake_left = float(config["bankroll"]["max_daily_stake"]) - float(earlier["stake"].sum() if not earlier.empty else 0)
-    chosen = []
-    if n_left > 0 and stake_left >= 0.1 and not cands.empty:
-        dec = evaluate_day_options(cands, decision_bk, adjusted_config(config, n_left, stake_left))
-        res.n_candidates, res.n_clv_rejected = dec.n_candidates, dec.n_clv_rejected
-        chosen = dec.chosen
-        if dec.stopped:
-            res.stopped = True
+    if n_left <= 0 or stake_left < 0.1 or cands.empty:
+        return [], None
+    dec = evaluate_day_options(cands.reset_index(drop=True), bank, adjusted_config(config, n_left, stake_left))
     _af_ok, lineup_txt = af_available()
     out = []
-    for p in chosen:
+    for p in dec.chosen:
         lg = p.legs[0]
-        info = side[(lg.match_id, lg.selection)]
+        info = side.get((lg.match_id, lg.selection), {})
         c = cands[(cands["match_id"] == lg.match_id) & (cands["selection"] == lg.selection)].iloc[0]
         p_mkt = float(c["p_market"])
+        book = info.get("bookmaker", "")
         row = {
-            "decision_date": day, "league": lg.league, "match_id": lg.match_id, "home_team": c["home_team"],
-            "away_team": c["away_team"], "kickoff_utc": info["commence_utc"], "market": lg.market,
-            "selection": lg.selection, "kind": "simple" if p.kind == "simple" else "combiné",
-            "bookmaker": info["bookmaker"], "odds_proposed": lg.odds, "odds_current": lg.odds,
-            "snapshot_utc": snapshot_of(rows, lg.match_id, info["bookmaker"], info["api_market"]),
+            "decision_date": str(lg.date)[:10], "league": lg.league, "match_id": lg.match_id,
+            "home_team": c["home_team"], "away_team": c["away_team"], "kickoff_utc": info.get("commence_utc"),
+            "market": lg.market, "selection": lg.selection, "kind": "simple" if p.kind == "simple" else "combiné",
+            "bookmaker": book, "odds_proposed": lg.odds, "odds_current": lg.odds,
+            "snapshot_utc": snapshot_of(rows, lg.match_id, book, info.get("api_market", "h2h")) if rows is not None else None,
             "min_odds": min_acceptable_odds(lg.p_model, p_mkt, config), "p_model": lg.p_model, "p_market": p_mkt,
             "edge": lg.edge, "edge_market": lg.odds * p_mkt - 1.0, "stake": p.stake, "model_version": version,
-            "factors": factors(lg.match_id, lg.selection, probs, info["bookmaker"], lg.odds, p_mkt,
-                               info["consensus_books"], version),
+            "factors": (factors(lg.match_id, lg.selection, probs, book, lg.odds, p_mkt, info.get("consensus_books", []),
+                                version) if probs is not None else []),
             "lineup": lineup_txt, "stage": "avant compo", "status": "proposée",
         }
         pid = state.insert_pick(con, row)
         if pid is not None:
             row["id"] = pid
             out.append(row)
-    res.proposals = pd.DataFrame(out)
-    if prudent:
-        proposed = {(r["match_id"], r["selection"]) for r in out}
-        if not earlier.empty:
-            proposed |= set(zip(earlier["match_id"], earlier["selection"]))
-        allc, allside = live_candidates(events, probs, odds, config)
-        res.prudent = prudent_list(allc, allside, config, proposed)
-    state.log_run(con, "today", res.snapshot.credits if res.snapshot else 0,
-                  f"{day}: {len(out)} proposition(s), {res.n_matches} matchs")
-    return res
+    return out, dec
 
 
 def snapshot_of(rows: pd.DataFrame, mid: str, book: str, market: str) -> str | None:
@@ -226,7 +283,7 @@ def render(res: TodayResult, prudent: bool) -> str:
         out.append("STOP : bankroll à 50 € ou moins. " + NO_BET + ".")
         return "\n".join(out)
     if not res.earlier.empty:
-        out.append(f"Déjà proposées plus tôt aujourd'hui ({len(res.earlier)}) :")
+        out.append(f"Déjà proposées pour ce relevé ({len(res.earlier)}) :")
         for _, r in res.earlier.iterrows():
             out += format_pick(r)
     if res.proposals.empty:
@@ -269,7 +326,15 @@ def today_cli(day: str | None, prudent: bool, version: str, offline: bool = Fals
     day = day or now.tz_convert(PARIS).strftime("%Y-%m-%d")
     con = state.connect()
     fx = fixtures.load_fixtures(now.strftime("%Y-%m-%d"), offline=offline)
-    playing = fixtures.leagues_playing(fx, day) if not fx.empty else None
+    days = [d for d in group_days(group_of(day)) if d >= day]
+    playing = None
+    if not fx.empty:
+        playing = {}
+        for d in days:
+            for lg, n in fixtures.leagues_playing(fx, d).items():
+                playing[lg] = playing.get(lg, 0) + n
+        playing = dict(sorted(playing.items(), key=lambda kv: -kv[1]))
+    calendar = fixtures.calendar(fx, con)
     client = OddsApiClient(db_path=state.state_path(config))
     client.con.close()
     client.con = con
@@ -287,6 +352,6 @@ def today_cli(day: str | None, prudent: bool, version: str, offline: bool = Fals
         return probs
 
     res = run_today(con, config, day, now, snapshot_fn=snap, leagues_today=playing, predict_fn=predict,
-                    prudent=prudent, version=version)
+                    prudent=prudent, version=version, calendar=calendar)
     print(render(res, prudent))
     return 0

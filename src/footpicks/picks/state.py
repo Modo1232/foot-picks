@@ -2,8 +2,9 @@
 
 Tables : ``picks`` (propositions, clé unique match|sélection), ``decisions`` (une décision par
 proposition, clé primaire = pas de doublon), ``runs`` (journal des commandes). Les tables
-``odds_snapshots`` et ``api_usage`` du client The Odds API vivent aussi ici (base persistée par la
-tâche planifiée) ; la base principale (matches, noms) est attachée sous le nom ``fd``.
+``odds_snapshots`` et ``api_usage`` vivent aussi ici (base persistée par la tâche planifiée) ;
+``api_usage`` est le compteur UNIQUE de chaque API (objection 21), y compris pour la CLI données ;
+la base principale (matches, noms) est attachée sous le nom ``fd``.
 
 Bankrolls : « suivie » = paris réellement placés (confirm) et réglés ; « fictive » = toutes les
 propositions non annulées, à la cote proposée. L'outil ne place jamais de pari.
@@ -81,23 +82,10 @@ def connect(path: Path | str | None = None, main_db: Path | str | None = None) -
     mdb = Path(main_db) if main_db else path_of("db")
     if mdb.exists() and mdb.resolve() != p.resolve():
         con.execute("ATTACH DATABASE ? AS fd", (str(mdb),))
-        seed_usage(con)
+        n = usage.absorb_legacy(con, "fd")  # ancien second compteur -> compteur unique, une fois
+        if n:
+            log.info("compteur d'API : %d ligne(s) de l'ancienne base absorbée(s)", n)
     return con
-
-
-def seed_usage(con: sqlite3.Connection) -> None:
-    """Recopie les compteurs d'API du mois (base principale) absents de la base d'état : un appel
-    fait hors du mode live (ex. relevé de test) compte aussi dans le budget."""
-    try:
-        con.execute(
-            "INSERT INTO main.api_usage SELECT * FROM fd.api_usage WHERE substr(day, 1, 7) = ? "
-            "ON CONFLICT(provider, day) DO UPDATE SET n_requests = max(n_requests, excluded.n_requests), "
-            "credits = max(credits, excluded.credits), "
-            "header_used = max(COALESCE(header_used, 0), COALESCE(excluded.header_used, 0))",
-            (usage.utc_day()[:7],))
-        con.commit()
-    except sqlite3.OperationalError:
-        pass
 
 
 def log_run(con: sqlite3.Connection, command: str, credits: int = 0, message: str = "") -> None:

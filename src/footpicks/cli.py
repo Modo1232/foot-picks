@@ -6,6 +6,7 @@
     settle [--offline]
     report [--month AAAA-MM]
     budget [--check today|lineups|settle]
+    aliases --review | --verify LIGUE "NOM" [--to CANONIQUE] | --reject LIGUE "NOM" | --clean-snapshots
     train [--model v1|v2]
 
 RÈGLE ABSOLUE : l'outil ne place JAMAIS de pari, ne se connecte à aucun compte de bookmaker et
@@ -22,8 +23,11 @@ from footpicks.config import load_config
 
 
 def _setup_logging(verbose: bool) -> None:
+    from footpicks.secrets import install_log_redaction
+
     logging.basicConfig(level=logging.INFO if verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    install_log_redaction()  # objection 20 : jamais de clé dans un journal, même en DEBUG
 
 
 def cmd_today(a: argparse.Namespace) -> int:
@@ -96,6 +100,49 @@ def cmd_budget(a: argparse.Namespace) -> int:
     return 0
 
 
+def review_lines(aliases_csv=None, sources: tuple[str, ...] = ("odds_api", "api_football")) -> list[str]:
+    """Alias NON vérifiés (jamais utilisés pour une proposition) + alias vérifiés qui ne reposent que sur
+    un toponyme partagé (à relire en priorité)."""
+    from footpicks.data.team_names import ALIASES_CSV, is_bare_toponym, read_aliases
+
+    al = [a for a in read_aliases(aliases_csv or ALIASES_CSV) if a.source in sources]
+    todo = [a for a in al if not a.verified]
+    lines = [f"{len(todo)} alias à vérifier (NON utilisés pour une proposition tant qu'ils ne sont pas vérifiés) :"]
+    for a in sorted(todo, key=lambda x: (x.league, x.source, x.source_name)):
+        flag = "  [toponyme partagé seul : prudence]" if is_bare_toponym(a.source_name) else ""
+        lines.append(f"  {a.source:<12} {a.league:<5} {a.source_name!r} -> {a.canonical!r} [{a.method}]{flag}")
+    lines.append('Valider : python -m footpicks aliases --verify LIGUE "NOM" [--source odds_api] [--to CANONIQUE] ; '
+                 'refuser : --reject LIGUE "NOM".')
+    return lines
+
+
+def cmd_aliases(a: argparse.Namespace) -> int:
+    from footpicks.data.team_names import ALIASES_CSV, remove_alias, set_verified
+
+    if a.verify:
+        lg, name = a.verify
+        ok = set_verified(ALIASES_CSV, a.source, lg, name, canonical=a.to, verified=True)
+        print(("alias vérifié : " if ok else "alias introuvable (préciser --to CANONIQUE) : ") + f"{a.source} {lg} {name!r}")
+        return 0 if ok else 2
+    if a.reject:
+        lg, name = a.reject
+        ok = remove_alias(ALIASES_CSV, a.source, lg, name)
+        print(("alias supprimé : " if ok else "alias introuvable : ") + f"{a.source} {lg} {name!r}")
+        return 0 if ok else 2
+    if a.clean_snapshots:
+        from footpicks.data.odds_api import revalidate_snapshots
+        from footpicks.picks import fixtures, state
+
+        con = state.connect()
+        fixed = revalidate_snapshots(con, calendar=fixtures.calendar(None, con))
+        print(f"{len(fixed)} événement(s) de relevé désappariés (match_id remis à NULL).")
+        for f in fixed[:50]:
+            print(f"  {f['snapshot_utc']} {f['match_id']} : {f['raison']}")
+        return 0
+    print("\n".join(review_lines()))
+    return 0
+
+
 def cmd_train(a: argparse.Namespace) -> int:
     from footpicks.picks import fixtures
     from footpicks.picks.model import build_live_model
@@ -140,6 +187,14 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("budget", help="quotas d'API ; --check renvoie 3 en cas de dépassement")
     b.add_argument("--check", choices=["today", "lineups", "settle", "report", "confirm"])
     b.set_defaults(func=cmd_budget)
+    al = sub.add_parser("aliases", help="appariement des noms : alias à vérifier à la main")
+    al.add_argument("--review", action="store_true", help="lister les alias non vérifiés (défaut)")
+    al.add_argument("--verify", nargs=2, metavar=("LIGUE", "NOM"))
+    al.add_argument("--reject", nargs=2, metavar=("LIGUE", "NOM"))
+    al.add_argument("--to", help="nom canonique (football-data) pour --verify")
+    al.add_argument("--source", default="odds_api", choices=["odds_api", "api_football"])
+    al.add_argument("--clean-snapshots", action="store_true", help="désapparier les relevés mal appariés")
+    al.set_defaults(func=cmd_aliases)
     tr = sub.add_parser("train", help="(re)construire le modèle live en cache")
     tr.add_argument("--model", choices=["v1", "v2"], default=None)
     tr.add_argument("--threads", type=int, default=1)

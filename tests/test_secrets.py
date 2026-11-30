@@ -4,7 +4,8 @@ from footpicks import secrets
 
 
 def test_mask():
-    assert secrets.mask("abcdef123") == "abcd…"
+    assert secrets.mask("abcdef123") == "*** (9 car.)"  # objection 20 : aucun préfixe
+    assert "abcd" not in secrets.mask("abcdef123")
     assert secrets.mask("") == "(vide)"
 
 

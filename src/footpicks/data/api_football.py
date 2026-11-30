@@ -58,9 +58,10 @@ from footpicks.data.team_names import (
     write_aliases,
 )
 from footpicks.data.usage import BudgetExceeded
-from footpicks.secrets import MissingKeyError, get_key, mask
+from footpicks.secrets import MissingKeyError, get_key, install_log_redaction, mask
 
 log = logging.getLogger("footpicks.data.api_football")
+install_log_redaction()  # objection 20
 
 BASE_URL = "https://v3.football.api-sports.io"
 PROVIDER = "api_football"
@@ -151,8 +152,11 @@ class ApiFootballClient:
         min_interval: float | None = None,
         clock: Callable[[], datetime] | None = None,
         key: str | None = None,
+        usage_db: Path | str | None = None,
     ) -> None:
         cfg = load_config().get("api_football", {})
+        # compteur unique (objection 21) : state.sqlite, sauf base explicite (tests)
+        self.usage_db = Path(usage_db or db_path or usage.counter_path())
         self.db_path = Path(db_path or path_of("db"))
         self.cache_dir = Path(cache_dir or path_of("raw") / "api_football")
         self.session = session or requests.Session()
@@ -165,30 +169,33 @@ class ApiFootballClient:
         self.aliases_csv = ALIASES_CSV
         self.n_network = 0
         self._last = 0.0
+        self.ucon = usage.connect(self.usage_db)
         self.con = usage.connect(self.db_path)
         for ddl in DDL:
             self.con.execute(ddl)
         self.con.commit()
 
     # -------------------------------------------------------------- budget
-    def used_today(self) -> int:
-        return usage.used_today(self.con, PROVIDER, self.clock())
+    def used_today(self, con: sqlite3.Connection | None = None) -> int:
+        return usage.used_today(con or self.ucon, PROVIDER, self.clock())
 
     def remaining_header(self) -> int | None:
-        return usage.day_row(self.con, PROVIDER, usage.utc_day(self.clock()))["header_remaining"]
+        return usage.day_row(self.ucon, PROVIDER, usage.utc_day(self.clock()))["header_remaining"]
 
-    def allowance(self) -> int:
+    def allowance(self, con: sqlite3.Connection | None = None) -> int:
         """Nombre de requêtes encore autorisées aujourd'hui (budget, marge `keep`, en-tête)."""
-        left = self.daily_budget - self.used_today()
-        row = usage.day_row(self.con, PROVIDER, usage.utc_day(self.clock()))
+        con = con or self.ucon
+        used = self.used_today(con)
+        left = self.daily_budget - used
+        row = usage.day_row(con, PROVIDER, usage.utc_day(self.clock()))
         if row["header_remaining"] is not None:
             left = min(left, int(row["header_remaining"]) - self.keep)
         if row["header_limit"] is not None:  # l'en-tête « remaining » peut être en retard : compteur local
-            left = min(left, int(row["header_limit"]) - self.used_today() - self.keep)
+            left = min(left, int(row["header_limit"]) - used - self.keep)
         return max(left, 0)
 
-    def check_budget(self) -> None:
-        if self.allowance() <= 0:
+    def check_budget(self, con: sqlite3.Connection | None = None) -> None:
+        if self.allowance(con) <= 0:
             raise BudgetExceeded(
                 f"API-Football : budget du jour atteint ({self.used_today()} requêtes utilisées, "
                 f"budget {self.daily_budget}, marge {self.keep}, restant d'après l'API : "
@@ -243,8 +250,8 @@ class ApiFootballClient:
             raise AccountSuspended(f"compte API-Football signalé suspendu ({marker.read_text(encoding='utf-8')}) ; "
                                    f"aucun appel envoyé. Vérifier le compte puis supprimer {marker}.")
         free = endpoint in FREE_ENDPOINTS
-        if not free:
-            self.check_budget()
+        if not free:  # vérification + requête prévue comptées ensemble sous verrou (objection 21)
+            usage.reserve(self.ucon, PROVIDER, 1, self.check_budget, now=self.clock())
         self._wait()
         url = f"{BASE_URL}/{endpoint}"
         log.info("GET %s %s (clé %s)", endpoint, params, mask(self.key))
@@ -254,7 +261,7 @@ class ApiFootballClient:
             raise ApiFootballError(f"réseau : {exc}") from exc
         self.n_network += 0 if free else 1
         h = {k.lower(): v for k, v in (resp.headers or {}).items()}
-        usage.record(self.con, PROVIDER, credits=0 if free else 1, now=self.clock(), count=not free,
+        usage.adjust(self.ucon, PROVIDER, 0, None, now=self.clock(),
                      header_limit=_int(h.get("x-ratelimit-requests-limit")),
                      header_remaining=_int(h.get("x-ratelimit-requests-remaining")))
         if resp.status_code == 429:
@@ -683,6 +690,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    install_log_redaction()  # après basicConfig : urllib3 bridé à WARNING + filtre sur le handler racine
     try:
         client = ApiFootballClient(keep=args.keep)
         if not client.key:

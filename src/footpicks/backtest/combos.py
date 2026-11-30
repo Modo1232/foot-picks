@@ -241,12 +241,72 @@ def run_study(n_boot: int = N_BOOT, max_pairs: int = 200_000, log_it: bool = Tru
     return out
 
 
+OUT_JSON_V2 = ROOT / "data" / "backtest" / "independence_v2.json"
+
+
+def run_study_v2(n_boot: int = N_BOOT, max_pairs: int = 200_000, log_it: bool = True) -> dict[str, Any]:
+    """Objection 19 : ``joint_ratio`` ré-estimé sur le modèle UTILISÉ (mélange v2, ``probs_v2_dev.pkl``),
+    validation 2223 + pseudo-test 2324-2425 uniquement (2526 jamais chargée), paires du MÊME RELEVÉ
+    (``info_cutoff`` : un combiné v2 se décide par relevé), grappes = relevés. Jambes : candidats d'edge
+    > min_edge (cote FR simulée et Bet365), comme l'étude v1. Aucun seuil réglé ; les combinés restent
+    désactivés par défaut."""
+    from footpicks.clock import info_cutoff_of_dates
+    from footpicks.data import load_matches
+    from footpicks.models.trials import log_trial
+
+    cfg = load_config()
+    seasons = list(cfg["seasons"]["validation"])
+    assert not set(seasons) & set(cfg["seasons"]["holdout"]), "2526 interdite"
+    m = load_matches(ROOT / cfg["paths"]["db"], leagues=cfg["leagues"], seasons=seasons)
+    m["season"] = m["season"].astype(str)
+    assert set(m["season"]) <= set(seasons)
+    probs = pd.read_pickle(ROOT / "data" / "backtest" / "v2" / "probs_v2_dev.pkl")
+    probs = probs.reindex(m["match_id"]).dropna(how="all")
+    m = m[m["match_id"].isin(probs.index)].reset_index(drop=True)
+    fr_margin, min_edge = float(cfg["backtest"]["fr_margin"]), float(cfg["picks"]["min_edge"])
+    mi = m.set_index("match_id")
+    q = engine.reference_probs(mi, "fr_sim")[0]
+    pin = {(k, sel): q[i, j] for i, k in enumerate(mi.index) for j, sel in enumerate(engine.SELECTIONS)}
+    out: dict[str, Any] = {"saisons": seasons, "modele": "mélange v2 (blend_, probs_v2_dev.pkl)", "paires": "même relevé (info_cutoff), matchs différents",
+                           "n_boot": n_boot}
+    parts = []
+    for k, src in enumerate(("fr_sim", "b365")):
+        lg = _legs(m, probs, fr_margin, pin, min_edge, "blend_", src)
+        lg["date"] = pd.Series(info_cutoff_of_dates(lg["date"])).astype(str).to_numpy()  # regroupement par relevé
+        parts.append(candidate_pairs(lg, max_pairs=max_pairs // 2, seed=k).assign(variant=f"blend_v2|{src}", n_legs=len(lg)))
+    pairs = pd.concat(parts, ignore_index=True)
+    out["par_source"] = {k: independence_test(g, n_boot, 0, ("p1", "p2")) for k, g in pairs.groupby("variant")}
+    out["test"] = stratified(pairs, n_boot)
+    mod, dep = out["test"]["toutes"]["modele"], out["test"]["toutes"]["marche"]
+    out["verdict"] = {"product_rejected": bool(mod["rejected"]), "joint_ratio": round(mod["ratio"], 4),
+                      "joint_ic95": [round(mod["ratio_lo"], 4), round(mod["ratio_hi"], 4)],
+                      "dependance_rejetee": bool(dep["rejected"]), "dependance_ratio": round(dep["ratio"], 4),
+                      "dependance_ic95": [round(dep["ratio_lo"], 4), round(dep["ratio_hi"], 4)], "n_paires": int(mod["n"])}
+    OUT_JSON_V2.write_text(json.dumps(out, indent=1, default=float), encoding="utf-8")
+    if log_it:
+        log_trial("independance_combines", {"test": "obs(2 jambes gagnantes) vs moyenne(p1 p2), bootstrap par relevé", "n_boot": n_boot,
+                                           "modele": "mélange v2", "paires": out["paires"], "max_pairs": max_pairs},
+                  {"evaluation": seasons},
+                  {"par_source": {k: {x: v.get(x) for x in ("n", "ratio", "ratio_lo", "ratio_hi")} for k, v in out["par_source"].items()},
+                   "verdict": out["verdict"]},
+                  version="v2", note="objection 19 : joint_ratio ré-estimé sur le mélange v2 (validation 2223 + pseudo-test), "
+                                     "paires du même relevé ; aucun seuil réglé, combinés toujours désactivés")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Test d'indépendance des combinés (validation, jamais 2526).")
     ap.add_argument("--n-boot", type=int, default=N_BOOT)
     ap.add_argument("--max-pairs", type=int, default=200_000)
+    ap.add_argument("--v2", action="store_true", help="objection 19 : ratio du mélange v2, paires du même relevé")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if args.v2:
+        o = run_study_v2(args.n_boot, args.max_pairs)
+        for k, r in o["par_source"].items():
+            print(f"  {k:<16} modèle n={r['n']:>6} ratio={r['ratio']:.3f} [{r['ratio_lo']:.3f};{r['ratio_hi']:.3f}]")
+        print("verdict :", o["verdict"])
+        return 0
     out = run_study(args.n_boot, args.max_pairs)
     for k in ("v1_combines", "paires_candidats", "paires_toutes_cotes", "controle_meme_match"):
         t = out[k]["test"].get("toutes", {})

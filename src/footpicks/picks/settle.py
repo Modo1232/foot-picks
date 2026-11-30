@@ -4,7 +4,8 @@ Résultats : CSV football-data de la saison en cours (gratuit) ; à défaut, API
 Bankroll fictive = toutes les propositions non annulées (mise proposée, dernière cote proposée) ;
 bankroll suivie = paris réellement placés (cote et mise saisies dans ``confirm``).
 CLV = log(cote prise / cote équitable de référence), référence = DERNIER relevé avant le coup
-d'envoi : Pinnacle sans marge s'il y est, sinon le consensus sans marge (bookmaker proposé exclu).
+d'envoi : Pinnacle sans marge s'il y est, sinon le consensus sans marge (bookmaker proposé exclu) ;
+dévigoration ``metrics.devig_method`` (« power »), la même que le backtest (objection 15).
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ def won(selection: str, hg: int, ag: int) -> bool:
     return {"H": hg > ag, "D": hg == ag, "A": hg < ag, "O2.5": hg + ag > 2.5, "U2.5": hg + ag < 2.5}[selection]
 
 
-def closing_reference(con, pick: pd.Series) -> tuple[float, str]:
+def closing_reference(con, pick: pd.Series, config: dict[str, Any] | None = None) -> tuple[float, str]:
     """(cote équitable de référence, source) au dernier relevé AVANT le coup d'envoi."""
     ko = pd.Timestamp(pick["kickoff_utc"])
     ko = ko.tz_convert("UTC") if ko.tzinfo else ko.tz_localize("UTC")
@@ -38,7 +39,7 @@ def closing_reference(con, pick: pd.Series) -> tuple[float, str]:
     books = book_odds(rows).get(pick["match_id"], {}).get(mk, {})
     if not books:
         return float("nan"), ""
-    p, src = reference_close(books, exclude=pick["bookmaker"])
+    p, src = reference_close(books, exclude=pick["bookmaker"], config=config)
     idx = {"H": 0, "D": 1, "A": 2, "Over": 0, "Under": 1}[SEL_OUTCOMES[pick["selection"]][1]]
     if len(p) == 0 or not np.isfinite(p[idx]) or p[idx] <= 0:
         return float("nan"), ""
@@ -59,7 +60,7 @@ def run_settle(con, config: dict[str, Any], results: pd.DataFrame, now: pd.Times
             continue
         hg, ag = int(res.at[p["match_id"], "fthg"]), int(res.at[p["match_id"], "ftag"])
         w = won(p["selection"], hg, ag)
-        fair, src = closing_reference(con, p)
+        fair, src = closing_reference(con, p, config)
         dec = con.execute("SELECT placed, real_odds, real_stake FROM decisions WHERE pick_id = ?", (int(p["id"]),)).fetchone()
         taken = float(dec[1]) if dec and dec[0] == 1 and dec[1] else float(p["odds_current"])
         clv = float(np.log(taken / fair)) if np.isfinite(fair) else None
@@ -67,7 +68,8 @@ def run_settle(con, config: dict[str, Any], results: pd.DataFrame, now: pd.Times
                                "clv": clv, "clv_ref": src or None, "fair_close": fair if np.isfinite(fair) else None}
         if p["status"] != "annulée":
             s, o = float(p["stake"]), float(p["odds_current"])
-            upd["profit_fictive"] = round(s * (o - 1.0) if w else -s, 2)
+            # non arrondi : même bankroll que le backtest (objection 17)
+            upd["profit_fictive"] = s * (o - 1.0) if w else -s
         state.update_pick(con, int(p["id"]), **upd)
         txt = (f"#{int(p['id'])} {p['home_team']} {hg}-{ag} {p['away_team']} : {upd['result']}"
                + (f", fictif {upd['profit_fictive']:+.2f} €".replace(".", ",") if "profit_fictive" in upd else " (annulée)")

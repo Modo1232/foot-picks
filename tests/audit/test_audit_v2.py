@@ -1,7 +1,11 @@
 """Vérifications de l'AUDITEUR (phase 3, v2) : horloge, modèle sans marché, filtre CLV, combinés,
 quotas et clés d'API, appariement des noms, journal des essais.
 
-Rapide (< 60 s) sur les résultats figés de data/backtest/v2 et la base. Les expériences lourdes
+Rapide (< 60 s) sur les résultats figés de data/backtest/v2 et la base.
+Mise à jour du 30/11/2026 (agent BACKTEST, après les décisions du chef de projet) : objections 15, 16, 19, 22, 24
+corrigées (mesure « power », joint_ratio v2, tri stable DC, Holm sans doublons) ; xfail retirés pour 22 (corrigée
+ici), 18 et 20 (corrigées par l'agent PROPOSITIONS) ; les tests 15/16 reconstruisent l'artefact en demandant
+explicitement la méthode proportionnelle. Les expériences lourdes
 (LightGBM, chaîne complète) sont marquées ``slow`` et ne tournent qu'avec ``FOOTPICKS_SLOW=1``.
 Les ``xfail(strict=True)`` encodent des objections : ils passeront à « XPASS » (donc échoueront)
 quand le défaut sera corrigé, ce qui obligera à les retirer.
@@ -140,9 +144,9 @@ def test_full_v2_chain_scramble_saturday_for_sunday() -> None:
 
 
 @pytest.mark.skipif(not HAS_DB, reason="base absente")
-@pytest.mark.xfail(strict=True, reason="objection 22 : tri non stable dans Dixon-Coles -> les probas dépendent de la "
-                                       "présence de saisons FUTURES dans les données (ordre des lignes), écart ~7e-6")
 def test_dc_independent_of_future_rows() -> None:
+    """Objection 22 CORRIGÉE (30/11/2026, agent BACKTEST) : tri stable (date, match_id) dans Dixon-Coles ;
+    xfail strict retiré. Les probas d'une saison ne dépendent plus des saisons futures chargées."""
     from footpicks.data import load_matches
     from footpicks.models.dixon_coles import walk_forward_dc
     from footpicks.models.pipeline import dc_kwargs, load_params
@@ -171,10 +175,15 @@ def test_abs_never_in_friday_model() -> None:
 def test_consensus_excludes_offered_book() -> None:
     from footpicks.backtest.engine import consensus_fair_probs
 
+    from footpicks.markets import devig
+
     books = {"winamax_fr": [2.0, 3.4, 4.0], "pinnacle": [2.1, 3.6, 4.2], "betclic_fr": [1.9, 3.3, 4.1]}
     p = consensus_fair_probs(books, exclude="winamax_fr")
-    q = np.mean([1 / np.array(v) / (1 / np.array(v)).sum() for k, v in books.items() if k != "winamax_fr"], axis=0)
+    # objection 15 corrigée (30/11/2026) : consensus dévigoré « power » par défaut (proportionnel en sensibilité)
+    q = np.mean([devig(np.array(v), "power") for k, v in books.items() if k != "winamax_fr"], axis=0)
     assert np.allclose(p, q)
+    qp = np.mean([1 / np.array(v) / (1 / np.array(v)).sum() for k, v in books.items() if k != "winamax_fr"], axis=0)
+    assert np.allclose(consensus_fair_probs(books, exclude="winamax_fr", method="proportional"), qp)
     # seul bookmaker relevé : il redevient sa propre référence -> le filtre (cote > 1,02/p) ne peut jamais passer
     alone = consensus_fair_probs({"winamax_fr": [2.0, 3.4, 4.0]}, exclude="winamax_fr")
     assert np.all(np.array([2.0, 3.4, 4.0]) * alone < 1.02)
@@ -184,7 +193,11 @@ def test_consensus_excludes_offered_book() -> None:
 def test_filter_only_clv_is_a_proportional_devig_artefact() -> None:
     """Objection 15 : la CLV « filtre seul » (+0,4 % pseudo-test) et celle des variantes viennent de la
     méthode proportionnelle appliquée à la CLÔTURE Pinnacle, qui surestime les outsiders (cote
-    moyenne des sélections ≈ 8-9). Avec la méthode « power », la CLV devient franchement négative."""
+    moyenne des sélections ≈ 8-9). Avec la méthode « power », la CLV devient franchement négative.
+
+    CORRIGÉE le 30/11/2026 (agent BACKTEST) : ``metrics.devig_method: power`` (filtre ET clôture). Le test
+    reconstruit l'artefact en demandant explicitement la méthode proportionnelle, puis vérifie que la mesure
+    par défaut (power) ne donne plus de CLV positive au filtre seul."""
     from footpicks.backtest import engine
     from footpicks.data import load_matches
     from footpicks.markets import devig
@@ -193,7 +206,7 @@ def test_filter_only_clv_is_a_proportional_devig_artefact() -> None:
     m = load_matches(seasons=["1617", "1718", "1819", "1920", "2021", "2122", "2223", "2324", "2425"])
     mi = m.set_index("match_id")
     probs = pd.DataFrame(1 / 3, index=mi.index, columns=[f"x_{c}" for c in ("p_h", "p_d", "p_a", "p_o25", "p_u25")])
-    c, s = engine.build_candidates(m, probs, "x_", "b365", 0.065)
+    c, s = engine.build_candidates(m, probs, "x_", "b365", 0.065, "proportional")  # la mesure d'avant l'audit
     c = c.merge(s, on=["match_id", "selection"])
     c = c[(c["odds"] >= 1.5) & c["selection"].isin(["H", "D", "A", "O2.5", "U2.5"])].reset_index(drop=True)
 
@@ -221,24 +234,59 @@ def test_filter_only_clv_is_a_proportional_devig_artefact() -> None:
     obs = c.loc[L, "won"].mean()
     assert (1 / c.loc[L, "fair_close"]).mean() - obs > 0.007
     assert abs(np.nanmean(p_pow[L]) - obs) < (1 / c.loc[L, "fair_close"]).mean() - obs
+    # mesure par défaut après correction (filtre ET clôture power) : 205 sélections, CLV ≈ −1,2 %, plus de CLV positive
+    d, sd = engine.build_candidates(m, probs, "x_", "b365", 0.065)
+    d = d.merge(sd, on=["match_id", "selection"])
+    d = d[(d["odds"] >= 1.5)].reset_index(drop=True)
+    okd = engine.clv_mask(d, cfg)
+    assert 100 < okd.sum() < ok.sum() / 4
+    assert np.nanmean(np.log(d["odds"] / d["fair_close"])[okd]) < 0
+
+
+RES_V2_OLD = V2 / "results_v2_proportionnel_avant_audit.pkl"
 
 
 @pytest.mark.skipif(not RES_V2.exists(), reason="résultats v2 absents")
 def test_v2_results_structure_same_ids_and_holm() -> None:
+    """État APRÈS correction (30/11/2026) : mesure « power » (objections 15-16), Holm sans doublons (24)."""
     with open(RES_V2, "rb") as f:
         r = pickle.load(f)
-    assert r["n_holm"] == 42 and r["n_significant"] == 0
-    assert r["n_trials"] == 110 and r["n_trials_selection"] == 87
+    assert r["devig_method"] == "power"
+    # objection 24 corrigée : 42 variantes avant dédoublonnage, Holm sur les variantes DISTINCTES
+    assert r["n_holm_raw"] == 42 and r["n_holm"] < 42 and r["n_significant"] == 0
+    assert r["n_trials_selection"] == 87
     for pk, p in r["periods"].items():
         if pk == "abs_2425":
             continue
         ids = {tuple(v["match_ids"]) for v in p["variants"].values()}
         assert len(ids) == 1, pk  # v1 et v2 : mêmes match_id, mêmes règles
-    # validation : sans marché v2 Bet365 = +89 % ROI, p brute 0,046, Holm 1,0 ; FR simulée sans marché : 0 gagné sur 18
+        for v in p["variants"].values():
+            if len(v["bets"]):
+                assert "clv_prop" in v["bets"].columns  # sensibilité proportionnelle rapportée
+    # objection 16 : avec le filtre « power », la variante FR simulée sans marché n'a plus de proposition en validation
+    assert r["periods"]["validation"]["variants"]["v2_nomkt|fr_sim|simples"]["metrics"]["n"] == 0
+    # objection 15 : le « filtre seul » n'a plus de CLV positive en pseudo-test
+    assert r["periods"]["pseudo"]["filter_only"]["clv_filter"] < 0
+    assert r["periods"]["pseudo"]["filter_only"]["clv_filter_prop"] > 0  # l'ancien +0,4 %, artefact
+
+
+@pytest.mark.skipif(not RES_V2_OLD.exists(), reason="résultats v2 d'avant l'audit absents")
+def test_v2_results_before_audit_were_proportional_artefacts() -> None:
+    """Résultats d'AVANT l'audit (conservés) : la « CLV +9,6 % » de Sans marché · FR simulée venait de 0 pari gagné
+    sur 18 à cote ≈ 15 ; remesurée en « power » elle disparaît (≈ 0 %)."""
+    with open(RES_V2_OLD, "rb") as f:
+        r = pickle.load(f)
+    assert r["n_holm"] == 42 and r["n_significant"] == 0
+    assert r["n_trials"] == 110 and r["n_trials_selection"] == 87
     v = r["periods"]["validation"]["variants"]
     assert v["v2_nomkt|b365|simples"]["metrics"]["p_value"] < 0.05 and v["v2_nomkt|b365|simples"]["metrics"]["p_holm"] == 1.0
     fr = v["v2_nomkt|fr_sim|simples"]
     assert fr["metrics"]["n"] == 18 and fr["bets"]["won"].sum() == 0 and fr["metrics"]["clv_lo"] > 0  # « CLV +9,6 % » avec 0/18
+    assert fr["bets"]["odds"].mean() > 14
+    with open(RES_V2, "rb") as f:
+        new = pickle.load(f)
+    aa = new["avant_audit"]["validation::v2_nomkt|fr_sim|simples"]
+    assert aa["clv_prop"] > 0.09 and abs(aa["clv_power"]) < 0.01
 
 
 # --------------------------------------------------------------------------- 4. sans marché
@@ -293,6 +341,22 @@ def test_joint_ratio_is_pooled_and_dominated_by_dc_gbm() -> None:
     assert pv_mtime < (V2 / "probs_v2_dev.pkl").stat().st_mtime  # probas v1 (avant l'horloge v1.1), pas v2
 
 
+IND_V2 = ROOT / "data" / "backtest" / "independence_v2.json"
+
+
+@pytest.mark.skipif(not IND_V2.exists(), reason="test d'indépendance v2 absent")
+def test_joint_ratio_reestimated_on_v2_blend() -> None:
+    """Objection 19 CORRIGÉE (30/11/2026) : ratio ré-estimé sur le mélange v2, 2223-2425 (jamais 2526), paires du
+    même relevé ; config.yaml recopie la valeur ; combinés toujours désactivés par défaut. (L'ancien fichier v1
+    reste vérifié par le test précédent : il documente d'où venait 0,775.)"""
+    o = json.loads(IND_V2.read_text(encoding="utf-8"))
+    assert o["saisons"] == ["2223", "2324", "2425"] and "mélange v2" in o["modele"] and "relevé" in o["paires"]
+    ind = load_config()["picks"]["combos"]
+    assert ind["enabled"] is False
+    assert abs(ind["independence"]["joint_ratio"] - o["verdict"]["joint_ratio"]) < 1e-3
+    assert ind["independence"]["product_rejected"] == o["verdict"]["product_rejected"]
+
+
 # --------------------------------------------------------------------------- 7. quotas et clés
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
@@ -308,9 +372,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@pytest.mark.xfail(strict=True, reason="objection 20 : en DEBUG (python -m footpicks.data.odds_api --verbose), urllib3 "
-                                       "journalise l'URL complète, apiKey en clair")
 def test_odds_api_key_never_logged_at_debug(tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Objection 20 CORRIGÉE par l'agent PROPOSITIONS (30/11/2026) : xfail strict retiré (le test passait en XPASS)."""
     from footpicks.data import odds_api
 
     srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
@@ -365,15 +428,16 @@ def test_two_usage_counters_do_not_see_each_other(tmp_path: Path) -> None:
     assert usage.used_this_month(b, "odds_api", now) == 442
 
 
-def test_check_secrets_misses_url_query_key() -> None:
-    """check_secrets ne voit que NOM_MAJUSCULE=valeur : une URL avec apiKey=… passerait."""
+def test_check_secrets_detects_url_query_key() -> None:
+    """Objection 25 CORRIGÉE par l'agent PROPOSITIONS (30/11/2026) : assertion inversée (avant : check_secrets ne
+    voyait que NOM_MAJUSCULE=valeur et une URL avec apiKey=… passait ; maintenant elle est détectée)."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("check_secrets", ROOT / "scripts" / "check_secrets.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    assert mod.scan_text("ODDS_API_KEY=abcdef0123456789\n")
-    assert mod.scan_text('url = "https://api.the-odds-api.com/v4/sports?apiKey=abcdef0123456789"\n') == []
+    assert mod.scan_text("ODDS_API_KEY=fake0fake1fake2fake3\n")  # check-secrets: ignore
+    assert mod.scan_text('url = "https://api.the-odds-api.com/v4/sports?apiKey=fake0fake1fake2fake3"\n')  # check-secrets: ignore
 
 
 # --------------------------------------------------------------------------- 8. 2526 et journal
@@ -400,9 +464,8 @@ def test_tuning_and_combos_refuse_2526() -> None:
 
 # --------------------------------------------------------------------------- (a) appariement des noms
 @pytest.mark.skipif(not HAS_DB, reason="base absente")
-@pytest.mark.xfail(strict=True, reason="objection 18 : « Paris Saint-Germain » (tiret) -> Paris FC par inclusion de mots, "
-                                       "alias écrit verified=0 et utilisé aussitôt ; deux noms -> un seul canonique accepté")
 def test_resolver_never_maps_psg_to_paris_fc(tmp_path: Path) -> None:
+    """Objection 18 CORRIGÉE par l'agent PROPOSITIONS (30/11/2026) : xfail strict retiré (le test passait en XPASS)."""
     from footpicks.data.odds_api import ALIASES_CSV, canonical_names, resolve_names
 
     tmp = tmp_path / "aliases.csv"

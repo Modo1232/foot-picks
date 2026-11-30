@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from footpicks.backtest.metrics import DEFAULT_DEVIG, SENSITIVITY_DEVIG
 from footpicks.backtest.staking import StakeRules, floor_stake, stake_for
 from footpicks.clock import info_cutoff_of_dates, result_time
 from footpicks.markets import devig, double_chance_probs
@@ -42,10 +43,10 @@ MODEL_PREFIXES = ("blend_", "dc_", "gbm_")
 
 
 # --------------------------------------------------------------------------- probabilités / cotes
-def _devig_cols(m: pd.DataFrame, cols: list[str]) -> np.ndarray:
+def _devig_cols(m: pd.DataFrame, cols: list[str], method: str = "proportional") -> np.ndarray:
     if not all(c in m.columns for c in cols):
         return np.full((len(m), len(cols)), np.nan)
-    return devig(m[cols].to_numpy(dtype=float))
+    return devig(m[cols].to_numpy(dtype=float), method=method)
 
 
 def _sel_probs_1x2_ou(p1x2: np.ndarray, pou: np.ndarray) -> np.ndarray:
@@ -74,7 +75,7 @@ def reference_probs(m: pd.DataFrame, source: str) -> tuple[np.ndarray, np.ndarra
     return _sel_probs_1x2_ou(p1, pou), fb
 
 
-def market_fair_probs(m: pd.DataFrame, source: str) -> np.ndarray:
+def market_fair_probs(m: pd.DataFrame, source: str, method: str = DEFAULT_DEVIG) -> np.ndarray:
     """Proba équitable du MARCHÉ à l'ouverture (n, 8), pour le filtre CLV.
 
     Référence = moyenne football-data des bookmakers (``avg_*``, ouverture) sans marge ; repli
@@ -82,22 +83,25 @@ def market_fair_probs(m: pd.DataFrame, source: str) -> np.ndarray:
     simulé) n'est pas dans la moyenne ; Bet365 Y EST et ne peut pas en être retiré (football-data ne
     donne que la moyenne) ; ``fr_avg`` est construite sur cette moyenne : le filtre ne peut alors
     jamais passer. En direct : ``consensus_fair_probs`` (The Odds API, bookmaker proposé exclu).
+    Dévigoration : ``method`` (« power » par défaut depuis l'objection 15, comme la CLV).
     """
-    avg = _sel_probs_1x2_ou(_devig_cols(m, ["avg_h", "avg_d", "avg_a"]), _devig_cols(m, ["avg_o25", "avg_u25"]))
-    pin = _sel_probs_1x2_ou(_devig_cols(m, ["ps_h", "ps_d", "ps_a"]), _devig_cols(m, ["p_o25", "p_u25"]))
+    avg = _sel_probs_1x2_ou(_devig_cols(m, ["avg_h", "avg_d", "avg_a"], method), _devig_cols(m, ["avg_o25", "avg_u25"], method))
+    pin = _sel_probs_1x2_ou(_devig_cols(m, ["ps_h", "ps_d", "ps_a"], method), _devig_cols(m, ["p_o25", "p_u25"], method))
     if source not in ODDS_SOURCES:
         raise ValueError(source)
     return np.where(np.isfinite(avg), avg, pin)
 
 
-def consensus_fair_probs(odds_by_book: dict[str, list[float]], exclude: str | None = None) -> np.ndarray:
-    """Usage EN DIRECT : moyenne des probas sans marge (proportionnelle) de chaque bookmaker d'un
-    marché, en excluant le bookmaker proposé (s'il reste au moins un autre bookmaker)."""
+def consensus_fair_probs(odds_by_book: dict[str, list[float]], exclude: str | None = None, method: str = DEFAULT_DEVIG) -> np.ndarray:
+    """Usage EN DIRECT : moyenne des probas sans marge de chaque bookmaker d'un marché, en excluant le
+    bookmaker proposé (s'il reste au moins un autre bookmaker). Dévigoration « power » par défaut
+    (objection 15 : la proportionnelle surestime les outsiders et rendait le filtre trop facile sur
+    les cotes longues) ; ``method="proportional"`` pour la sensibilité."""
     books = {k: v for k, v in odds_by_book.items() if v is not None and np.all(np.isfinite(v))}
     others = {k: v for k, v in books.items() if k != exclude} or books
     if not others:
         return np.array([])
-    return np.mean([devig(np.asarray(v, dtype=float)) for v in others.values()], axis=0)
+    return np.mean([devig(np.asarray(v, dtype=float), method=method) for v in others.values()], axis=0)
 
 
 def offered_odds(m: pd.DataFrame, source: str, fr_margin: float) -> tuple[np.ndarray, np.ndarray]:
@@ -117,12 +121,13 @@ def offered_odds(m: pd.DataFrame, source: str, fr_margin: float) -> tuple[np.nda
     raise ValueError(f"source de cotes inconnue : {source!r}")
 
 
-def closing_fair_odds(m: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """Cote équitable de clôture (n, 8) = 1/p Pinnacle clôture sans marge ; repli avgc_* (drapeau)."""
-    p1 = _devig_cols(m, ["psc_h", "psc_d", "psc_a"])
-    pou = _devig_cols(m, ["pc_o25", "pc_u25"])
-    a1 = _devig_cols(m, ["avgc_h", "avgc_d", "avgc_a"])
-    aou = _devig_cols(m, ["avgc_o25", "avgc_u25"])
+def closing_fair_odds(m: pd.DataFrame, method: str = DEFAULT_DEVIG) -> tuple[np.ndarray, np.ndarray]:
+    """Cote équitable de clôture (n, 8) = 1/p Pinnacle clôture sans marge ; repli avgc_* (drapeau).
+    Dévigoration « power » par défaut (objection 15) ; « proportional » en sensibilité."""
+    p1 = _devig_cols(m, ["psc_h", "psc_d", "psc_a"], method)
+    pou = _devig_cols(m, ["pc_o25", "pc_u25"], method)
+    a1 = _devig_cols(m, ["avgc_h", "avgc_d", "avgc_a"], method)
+    aou = _devig_cols(m, ["avgc_o25", "avgc_u25"], method)
     miss1 = np.isnan(p1).any(axis=1)
     missou = np.isnan(pou).any(axis=1)
     p1 = np.where(miss1[:, None], a1, p1)
@@ -153,20 +158,25 @@ def outcomes(m: pd.DataFrame) -> np.ndarray:
 
 
 def build_candidates(
-    matches: pd.DataFrame, probs: pd.DataFrame, prefix: str, source: str, fr_margin: float
+    matches: pd.DataFrame, probs: pd.DataFrame, prefix: str, source: str, fr_margin: float, devig_method: str = DEFAULT_DEVIG
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Table longue des candidats (pré-match uniquement) et table de règlement séparée.
 
     Renvoie (candidates[CANDIDATE_COLUMNS + ref_fallback], settle[match_id, selection, won,
-    fair_close, close_fallback, result_time]). Une ligne par (match, sélection) ayant une cote et une proba.
+    fair_close, fair_close_prop, close_fallback, result_time]). Une ligne par (match, sélection) ayant
+    une cote et une proba. ``devig_method`` (« power » par défaut) : dévigoration des MESURES, à savoir
+    la proba de marché du filtre CLV (``p_market``) et la cote équitable de clôture (``fair_close``) ;
+    ``fair_close_prop`` = même clôture en proportionnelle (sensibilité). La cote FR simulée (Pinnacle
+    ouverture proportionnelle + marge) est une règle de simulation, inchangée.
     """
     m = matches.set_index("match_id", drop=False)
     m = m.loc[m.index.isin(probs.index)]
     pr = probs.reindex(m.index)
     odds, ref_fb = offered_odds(m, source, fr_margin)
     pm = model_sel_probs(pr, prefix)
-    pmk = market_fair_probs(m, source)
-    fair, close_fb = closing_fair_odds(m)
+    pmk = market_fair_probs(m, source, devig_method)
+    fair, close_fb = closing_fair_odds(m, devig_method)
+    fair_prop, _ = closing_fair_odds(m, SENSITIVITY_DEVIG)
     rt = result_time(m) if "season" in m.columns else pd.Series(pd.to_datetime(m["date"].astype(str).str[:10]) + pd.Timedelta(days=1), index=m.index)
     won = outcomes(m)
     n, k = odds.shape
@@ -186,6 +196,7 @@ def build_candidates(
             "ref_fallback": ref_fb.ravel(),
             "won": won.ravel(),
             "fair_close": fair.ravel(),
+            "fair_close_prop": fair_prop.ravel(),
             "close_fallback": close_fb.ravel(),
             "result_time": np.repeat(rt.to_numpy(), k),
         }
@@ -193,7 +204,7 @@ def build_candidates(
     long = long[np.isfinite(long["odds"]) & np.isfinite(long["p_model"])].reset_index(drop=True)
     long["date"] = long["date"].astype(str)
     cands = long[list(CANDIDATE_COLUMNS) + ["ref_fallback"]].copy()
-    settle = long[["match_id", "selection", "won", "fair_close", "close_fallback", "result_time"]].copy()
+    settle = long[["match_id", "selection", "won", "fair_close", "fair_close_prop", "close_fallback", "result_time"]].copy()
     return cands, settle
 
 
@@ -430,9 +441,12 @@ def propose_day(candidates: pd.DataFrame, bankroll: float, config: dict[str, Any
 
 
 # --------------------------------------------------------------------------- simulation
-def _settle_lookup(settle: pd.DataFrame) -> dict[tuple[str, str], tuple[float, float, bool]]:
+def _settle_lookup(settle: pd.DataFrame) -> dict[tuple[str, str], tuple[float, float, bool, float]]:
+    """(won, cote équitable de clôture [méthode de mesure], repli avgc, cote équitable proportionnelle)."""
+    has_prop = "fair_close_prop" in settle.columns
     return {
-        (r.match_id, r.selection): (float(r.won), float(r.fair_close), bool(r.close_fallback))
+        (r.match_id, r.selection): (float(r.won), float(r.fair_close), bool(r.close_fallback),
+                                    float(r.fair_close_prop) if has_prop else float("nan"))
         for r in settle.itertuples(index=False)
     }
 
@@ -445,11 +459,13 @@ def _result_times(settle: pd.DataFrame) -> dict[str, pd.Timestamp]:
     return {}
 
 
-def _clv(legs: tuple[Leg, ...], look: dict) -> tuple[float, bool]:
-    """CLV = log(cote prise / cote équitable de clôture) ; combiné : somme des légs."""
+def _clv(legs: tuple[Leg, ...], look: dict, which: int = 1) -> tuple[float, bool]:
+    """CLV = log(cote prise / cote équitable de clôture) ; combiné : somme des jambes.
+    ``which`` = 1 : clôture de la méthode de mesure (power) ; 3 : proportionnelle (sensibilité)."""
     v, fb = 0.0, False
     for lg in legs:
-        _, fair, f = look[(lg.match_id, lg.selection)]
+        t = look[(lg.match_id, lg.selection)]
+        fair, f = t[which], t[2]
         if not np.isfinite(fair):
             return float("nan"), True
         v += float(np.log(lg.odds / fair))
@@ -516,6 +532,7 @@ def simulate_rules(
             won = all(w == 1.0 for w in wins)
             profit = p.stake * (p.odds - 1.0) if won else -p.stake
             clv, clv_fb = _clv(p.legs, look)
+            clv_prop, _ = _clv(p.legs, look, which=3)
             day_profit += profit
             rt = max(rtimes.get(lg.match_id, pd.Timestamp(lg.date[:10]) + pd.Timedelta(days=1)) for lg in p.legs)
             if group_by == "cutoff" and not rt > key:
@@ -541,6 +558,7 @@ def simulate_rules(
                     "won": won,
                     "profit": profit,
                     "clv": clv,
+                    "clv_prop": clv_prop,
                     "clv_fallback": clv_fb,
                     "bankroll_before": before,
                 }
@@ -587,6 +605,7 @@ def simulate_flat(candidates: pd.DataFrame, settle: pd.DataFrame, config: dict[s
     c["won"] = c["won"] == 1.0
     c["profit"] = np.where(c["won"], stake * (c["odds"] - 1.0), -stake)
     c["clv"] = np.log(c["odds"] / c["fair_close"])
+    c["clv_prop"] = np.log(c["odds"] / c["fair_close_prop"]) if "fair_close_prop" in c.columns else np.nan
     c["clv_fallback"] = c["close_fallback"].astype(bool)
     c["label"] = c["match_id"] + ":" + c["selection"] + "@" + c["odds"].round(2).astype(str)
     c["n_legs"] = 1
@@ -598,7 +617,7 @@ def simulate_flat(candidates: pd.DataFrame, settle: pd.DataFrame, config: dict[s
 
 
 def _bets_df(rows: list[dict]) -> pd.DataFrame:
-    cols = ["date", "kind", "label", "league", "market", "n_legs", "odds", "p_model", "edge", "stake", "ev", "won", "profit", "clv", "clv_fallback"]
+    cols = ["date", "kind", "label", "league", "market", "n_legs", "odds", "p_model", "edge", "stake", "ev", "won", "profit", "clv", "clv_prop", "clv_fallback"]
     df = pd.DataFrame(rows)
     if df.empty:
         return pd.DataFrame(columns=cols)

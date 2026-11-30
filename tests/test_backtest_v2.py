@@ -139,13 +139,48 @@ def test_clv_filter_almost_never_passes_with_simulated_fr_odds() -> None:
 
 
 def test_consensus_excludes_proposed_bookmaker() -> None:
+    """Consensus du filtre CLV en direct : bookmaker proposé exclu ; dévigoration « power » par défaut
+    (objection 15), proportionnelle sur demande."""
     books = {"winamax_fr": [1.9, 3.4, 4.0], "pinnacle": [2.0, 3.6, 4.2], "betclic_fr": [1.95, 3.3, 4.1]}
     p = engine.consensus_fair_probs(books, exclude="winamax_fr")
     from footpicks.markets import devig
 
-    exp = (devig(np.array(books["pinnacle"])) + devig(np.array(books["betclic_fr"]))) / 2
+    exp = (devig(np.array(books["pinnacle"]), "power") + devig(np.array(books["betclic_fr"]), "power")) / 2
     assert p == pytest.approx(exp) and p.sum() == pytest.approx(1.0)
-    assert engine.consensus_fair_probs({"winamax_fr": [1.9, 3.4, 4.0]}, exclude="winamax_fr") == pytest.approx(devig(np.array([1.9, 3.4, 4.0])))
+    pp = engine.consensus_fair_probs(books, exclude="winamax_fr", method="proportional")
+    assert pp == pytest.approx((devig(np.array(books["pinnacle"])) + devig(np.array(books["betclic_fr"]))) / 2)
+    assert p[2] < pp[2] and p[0] > pp[0]  # power : l'outsider moins probable, le favori plus probable
+    assert engine.consensus_fair_probs({"winamax_fr": [1.9, 3.4, 4.0]}, exclude="winamax_fr") == pytest.approx(devig(np.array([1.9, 3.4, 4.0]), "power"))
+
+
+def test_measure_devig_is_power_by_default_and_clv_helpers() -> None:
+    """Objections 15-16 : CLV, clôture équitable, filtre et go/no-go mesurés en « power » (config
+    ``metrics.devig_method``) ; fonctions exportées pour le direct (picks/settle)."""
+    from footpicks.backtest import metrics
+    from footpicks.markets import devig
+
+    assert CFG["metrics"]["devig_method"] == "power" and metrics.devig_method(CFG) == "power"
+    assert metrics.devig_method({}) == "power"
+    with pytest.raises(ValueError):
+        metrics.devig_method({"metrics": {"devig_method": "autre"}})
+    close = [1.30, 5.5, 11.0]
+    pw = devig(np.array(close), "power")
+    assert metrics.fair_probs(close) == pytest.approx(pw)
+    assert metrics.clv_from_close(12.0, close, 2) == pytest.approx(np.log(12.0 * pw[2]))
+    # l'outsider : la CLV proportionnelle est plus flatteuse que la power
+    assert metrics.clv_from_close(12.0, close, 2, "proportional") > metrics.clv_from_close(12.0, close, 2)
+    assert metrics.clv_log(2.2, 2.0) == pytest.approx(np.log(1.1))
+    assert np.isnan(metrics.clv_from_close(2.0, [np.nan, 3.0, 4.0], 0))
+
+
+def test_bootstrap_pvalue_sign_floor() -> None:
+    """Un seul relevé gagnant ne peut pas être « significatif » : plancher 0,5^D (test du signe)."""
+    from footpicks.backtest import metrics
+
+    one = pd.DataFrame({"date": ["2024-01-05"], "stake": [1.0], "profit": [4.5]})
+    assert metrics.bootstrap_roi(one, n_boot=500)[2] == pytest.approx(0.5)
+    five = pd.DataFrame({"date": [f"2024-01-0{i}" for i in range(1, 6)], "stake": 1.0, "profit": 2.0})
+    assert metrics.bootstrap_roi(five, n_boot=500)[2] == pytest.approx(0.5 ** 5)
 
 
 # --------------------------------------------------------------------------- test d'indépendance
@@ -245,5 +280,10 @@ def test_build_candidates_provides_p_market_and_result_time() -> None:
     r0 = m.iloc[0]
     q = 1 / r0[["avg_h", "avg_d", "avg_a"]].to_numpy(float)
     got = c.set_index(["match_id", "selection"]).loc[(r0["match_id"], "H"), "p_market"]
-    assert got == pytest.approx(q[0] / q.sum())
+    from footpicks.markets import devig
+
+    # objection 15 : moyenne du marché dévigorée « power » (proportionnelle sur demande)
+    assert got == pytest.approx(devig(r0[["avg_h", "avg_d", "avg_a"]].to_numpy(float), "power")[0])
+    cp, _ = engine.build_candidates(m, synth_probs(m), "blend_", "b365", 0.065, "proportional")
+    assert cp.set_index(["match_id", "selection"]).loc[(r0["match_id"], "H"), "p_market"] == pytest.approx(q[0] / q.sum())
     assert (s["result_time"] > pd.to_datetime(s["match_id"].str.split("_").str[1])).all()

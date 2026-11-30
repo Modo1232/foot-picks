@@ -144,10 +144,11 @@ def run_variant(m: pd.DataFrame, probs: pd.DataFrame, prefix: str, source: str, 
                 group_by: str | None = None) -> dict[str, Any]:
     fr_margin = float(config["backtest"]["fr_margin"])
     init = float(config["bankroll"]["initial"])
-    cands, settle = engine.build_candidates(m, probs, prefix, source, fr_margin)
+    cands, settle = engine.build_candidates(m, probs, prefix, source, fr_margin, metrics.devig_method(config))
     bets, journal, equity = engine.simulate_rules(cands, settle, config, group_by=group_by)
     met = metrics.bet_metrics(bets, equity, init, n_boot=n_boot)
     met["implied_ev"] = implied_ev(bets)
+    met["implied_ev_prop"] = implied_ev(bets.assign(clv=bets["clv_prop"])) if "clv_prop" in bets.columns else float("nan")
     met["n_decisions"] = len(journal)
     met["n_bettable_matches"] = int(cands["match_id"].nunique())
     met["n_clv_rejected"] = int(journal["n_clv_rejected"].sum()) if len(journal) else 0
@@ -250,20 +251,48 @@ def run_abs(m_dev: pd.DataFrame, probs: pd.DataFrame, config: dict[str, Any], n_
 
 
 # --------------------------------------------------------------------------- tests multiples, journal
+def bets_signature(bets: pd.DataFrame) -> tuple:
+    """Signature d'une suite de paris (relevé, libellé, mise, gain) : deux variantes de même signature
+    sont le MÊME test (ex. « combinés activés » sans aucun combiné proposé = simples)."""
+    if bets is None or not len(bets):
+        return ()
+    return tuple(zip(bets["date"].astype(str), bets["label"].astype(str), bets["stake"].round(4), bets["profit"].round(4)))
+
+
 def apply_holm(results: dict[str, Any]) -> int:
-    """Holm sur TOUTES les variantes v2 des périodes testées (validation, pseudo-test, 2526 complète,
-    diagnostic absences) ; les sous-périodes de 2526 ne sont pas des tests supplémentaires."""
-    pv = {}
+    """Holm sur les variantes v2 DISTINCTES des périodes testées (validation, pseudo-test, 2526 complète,
+    diagnostic absences) ; les sous-périodes de 2526 ne sont pas des tests supplémentaires.
+
+    Objection 24 : les doublons (même suite de paris dans la même période, typiquement « combinés
+    activés » sans combiné proposé, ou deux variantes sans aucun pari) sont retirés AVANT la correction ;
+    chaque doublon reçoit la p de Holm de son représentant. ``results["n_holm_raw"]`` garde le nombre
+    de variantes avant dédoublonnage. Renvoie le nombre de variantes distinctes."""
+    pv: dict[str, float] = {}
+    rep_of: dict[str, str] = {}
+    seen: dict[tuple, str] = {}
+    n_raw = 0
     for pk, r in results["periods"].items():
         if not r["tested"]:
             continue
         for vk, v in r["variants"].items():
-            if v["model"] != "v1_blend":
-                pv[f"{pk}::{vk}"] = v["metrics"]["p_value"]
+            if v["model"] == "v1_blend":
+                continue
+            n_raw += 1
+            key = f"{pk}::{vk}"
+            sig = (pk, bets_signature(v["bets"]))
+            if sig in seen:
+                rep_of[key] = seen[sig]
+                continue
+            seen[sig] = key
+            rep_of[key] = key
+            pv[key] = v["metrics"]["p_value"]
     adj = metrics.holm(pv)
-    for k, p in adj.items():
-        pk, vk = k.split("::")
-        results["periods"][pk]["variants"][vk]["metrics"]["p_holm"] = p
+    for key, rep in rep_of.items():
+        pk, vk = key.split("::")
+        mt = results["periods"][pk]["variants"][vk]["metrics"]
+        mt["p_holm"] = adj[rep]
+        mt["holm_duplicate_of"] = None if rep == key else rep
+    results["n_holm_raw"] = n_raw
     return len(pv)
 
 
@@ -282,7 +311,9 @@ def journal_trial(r: dict[str, Any], config: dict[str, Any]) -> None:
               {"lecture": f"backtest v2 : {r['label']}", "modeles": sorted({v['model'] for v in r["variants"].values()}),
                "sources": list(SOURCES), "regles": regles},
               {"evaluation": r.get("seasons", ["2425"])}, {"n_matchs": r["n_matches"], "variantes": met}, version="v2",
-              note=(GRILLEE + " ; lecture backtest v2, aucun réglage") if burnt else "aucun paramètre réglé ; règles de config.yaml")
+              note=((GRILLEE + " ; lecture backtest v2, aucun réglage") if burnt else "aucun paramètre réglé ; règles de config.yaml")
+              + f" ; recalcul après audit phase 3 : dévigoration de mesure {metrics.devig_method(config)} (objections 15-16), "
+                "Holm sans doublons (objection 24)")
 
 
 # --------------------------------------------------------------------------- résumé
@@ -311,7 +342,7 @@ def verdict(results: dict[str, Any], min_clv: float = 0.01) -> str:
 
 
 def summary_text(results: dict[str, Any]) -> str:
-    L = ["=== foot-picks BACKTEST v2 — v1 contre v2, mêmes matchs, mêmes règles (aucun pari placé) ===",
+    L = ["=== foot-picks BACKTEST v2 — v1 contre v2, mêmes matchs, mêmes règles (aucun pari placé) ; CLV dévigorée « power » (pw), proportionnelle (prop) en sensibilité ===",
          "VERDICT : " + verdict(results), "ARGENT RÉEL : NON (go/no-go en direct non rempli : 0 proposition en direct)"]
     for pk in ("validation", "pseudo", "2526"):
         r = results["periods"][pk]
@@ -323,7 +354,7 @@ def summary_text(results: dict[str, Any]) -> str:
             v = r["variants"][vname(model, "b365", False)]["metrics"]
             f = r["variants"][vname(model, "fr_sim", False)]["metrics"]
             L.append(f"  {MODEL_FR[model]:<15} Bet365 n={v['n']:>3} ROI {_p(v['roi'])} [{_p(v['ci_lo'], 0)};{_p(v['ci_hi'], 0)}] "
-                     f"CLV {_p(v['clv_mean'])} [{_p(v.get('clv_lo'))};{_p(v.get('clv_hi'))}] ({100 * (v['clv_pos'] if v['n'] else 0):.0f}%>0) "
+                     f"CLV pw {_p(v['clv_mean'])} [{_p(v.get('clv_lo'))};{_p(v.get('clv_hi'))}] prop {_p(v.get('clv_prop_mean'))} "
                      f"cote {v['mean_odds'] if v['n'] else float('nan'):.1f} bk {v['final_bankroll']:.1f}€ | FR sim n={f['n']}")
     for pk in ("2526_ad", "2526_jm"):
         r = results["periods"][pk]
@@ -339,11 +370,13 @@ def summary_text(results: dict[str, Any]) -> str:
                  f"Bet365 clôture n={vs['n']}/{va['n']} ROI {_p(vs['roi'])}/{_p(va['roi'])} — échantillon de paris minuscule")
     fo = [(results["periods"][k]["label"].split(" ")[0], results["periods"][k].get("filter_only")) for k in ("validation", "pseudo", "2526")]
     if all(x for _, x in fo):
-        L.append("Référence SANS modèle (Bet365, cote ≥ 1,50) — filtre CLV seul : " + ", ".join(f"{k} {_p(x['clv_filter'])} (n={x['n_filter']})" for k, x in fo)
+        L.append("SANS modèle (Bet365, cote ≥ 1,50), filtre CLV seul, power : " + ", ".join(f"{k} {_p(x['clv_filter'])} (n={x['n_filter']})" for k, x in fo)
                  + " ; toutes sélections : " + ", ".join(f"{_p(x['clv_all'])}" for _, x in fo))
+        L.append("  idem en proportionnelle (avant audit, ARTEFACT) : " + ", ".join(f"{k} {_p(x.get('clv_filter_prop'))} (n={x.get('n_filter_prop')})" for k, x in fo))
     nc = sum(v["metrics"]["n_combine"] for r in results["periods"].values() for v in r["variants"].values() if v["combos"])
-    L.append(f"Variante « combinés activés + joint_ratio » : {nc} combiné proposé au total (filtre CLV + correction ×0,775 les éliminent)")
-    L.append(f"Tests multiples : {results['n_holm']} variantes v2 (Holm) ; significatives : {results['n_significant']} ; "
+    jr = results["config_picks"]["combos"]["independence"]["joint_ratio"]
+    L.append(f"Variante « combinés activés + joint_ratio » (×{jr}) : {nc} combiné proposé au total (aucune paire de jambes ne passe le filtre CLV)")
+    L.append(f"Tests multiples : {results['n_holm']} variantes v2 distinctes (Holm ; {results.get('n_holm_raw', results['n_holm'])} avant dédoublonnage) ; significatives : {results['n_significant']} ; "
              f"essais journalisés au total : {results['n_trials']} (sélection : {results['n_trials_selection']})")
     L.append("Rapport : docs/backtest_v2.html")
     assert len(L) < 30
@@ -371,7 +404,7 @@ def run_all(config: dict[str, Any], probs: pd.DataFrame, n_boot: int = metrics.N
                 journal_trial(r, config)
     results["n_holm"] = apply_holm(results)
     results["n_significant"] = int(sum(v["metrics"].get("p_holm", 1.0) < 0.05 for r in results["periods"].values() if r["tested"]
-                                       for v in r["variants"].values() if v["model"] != "v1_blend"))
+                                       for v in r["variants"].values() if v["model"] != "v1_blend" and not v["metrics"].get("holm_duplicate_of")))
     results["n_trials"] = count_trials()
     results["n_trials_selection"] = count_trials(["dc_grille", "variante", "ablation", "ablation_couverte"])
     results["n_trials_v2_backtest"] = count_trials(["backtest_v2", "holdout"], version="v2")
@@ -392,17 +425,19 @@ def main(argv: list[str] | None = None) -> int:
         probs.to_pickle(OUT_DIR / "probs_merged.pkl")
     if a.stage in ("run", "all"):
         res = run_all(config, probs, n_boot=a.n_boot, journal=not a.no_journal)
+        add_diagnostics(res, config)
         with open(OUT_DIR / "results_v2.pkl", "wb") as f:
             pickle.dump(res, f)
-        txt = summary_text(res)
-        (OUT_DIR / "summary_v2.txt").write_text(txt + "\n", encoding="utf-8")
-        print(txt)
-    if a.stage in ("diag", "run", "all"):
+    if a.stage == "diag":
         with open(OUT_DIR / "results_v2.pkl", "rb") as f:
             res = pickle.load(f)
         add_diagnostics(res, config)
         with open(OUT_DIR / "results_v2.pkl", "wb") as f:
             pickle.dump(res, f)
+    if a.stage in ("run", "diag", "all"):
+        txt = summary_text(res)  # après les diagnostics (IC de CLV, filtre seul)
+        (OUT_DIR / "summary_v2.txt").write_text(txt + "\n", encoding="utf-8")
+        print(txt)
     if a.stage in ("report", "run", "diag", "all"):
         from footpicks.backtest import report_v2
 
@@ -430,15 +465,82 @@ def clv_ci(bets: pd.DataFrame, n_boot: int = 10_000, seed: int = 0) -> tuple[flo
 def filter_only_clv(m: pd.DataFrame, config: dict[str, Any], source: str = "b365") -> dict[str, float]:
     """Référence SANS modèle : CLV moyenne de toutes les sélections Bet365 (cote ≥ 1,50) qui passent le
     filtre CLV, et de toutes les sélections Bet365. Sert à séparer ce qui vient du filtre (Bet365 plus
-    généreux que la moyenne du marché) de ce qui viendrait du modèle."""
-    cands, settle = engine.build_candidates(m, pd.DataFrame(1 / 3, index=m["match_id"], columns=[f"x_{c}" for c in
-                                            ("p_h", "p_d", "p_a", "p_o25", "p_u25")]), "x_", source, float(config["backtest"]["fr_margin"]))
-    c = cands.merge(settle, on=["match_id", "selection"])
-    c = c[c["odds"] >= float(config["picks"]["min_odds"])]
-    clv = np.log(c["odds"] / c["fair_close"])
-    ok = engine.clv_mask(c, config)
-    return {"n_all": int(np.isfinite(clv).sum()), "clv_all": float(np.nanmean(clv)), "n_filter": int(ok.sum()),
-            "clv_filter": float(np.nanmean(clv[ok])) if ok.any() else float("nan")}
+    généreux que la moyenne du marché) de ce qui viendrait du modèle.
+
+    Clés principales (``clv_filter``, ``clv_all``, ``n_filter``) : méthode de mesure (power) pour le
+    filtre ET la clôture. Sensibilité : ``*_prop`` = filtre et clôture proportionnels (chiffres du
+    rapport d'avant l'audit, +0,4 % en pseudo-test) ; ``clv_filter_propfilter_power`` = sélections du
+    filtre proportionnel mesurées en power (calcul de l'auditeur, objection 15)."""
+    fr_margin = float(config["backtest"]["fr_margin"])
+    x = pd.DataFrame(1 / 3, index=m["match_id"], columns=[f"x_{c}" for c in ("p_h", "p_d", "p_a", "p_o25", "p_u25")])
+    tabs = {}
+    for meth, suf in ((metrics.devig_method(config), ""), (metrics.SENSITIVITY_DEVIG, "_prop")):
+        cands, settle = engine.build_candidates(m, x, "x_", source, fr_margin, meth)
+        c = cands.merge(settle, on=["match_id", "selection"])
+        tabs[suf] = c[c["odds"] >= float(config["picks"]["min_odds"])].reset_index(drop=True)
+    out: dict[str, float] = {}
+    for suf, c in tabs.items():
+        clv = np.log(c["odds"] / c["fair_close"])
+        ok = engine.clv_mask(c, config)
+        out.update({f"n_all{suf}": int(np.isfinite(clv).sum()), f"clv_all{suf}": float(np.nanmean(clv)), f"n_filter{suf}": int(ok.sum()),
+                    f"clv_filter{suf}": float(np.nanmean(clv[ok])) if ok.any() else float("nan"),
+                    f"mean_odds_filter{suf}": float(c.loc[ok, "odds"].mean()) if ok.any() else float("nan")})
+    pw, pr = tabs[""], tabs["_prop"]
+    assert (pw["match_id"].to_numpy() == pr["match_id"].to_numpy()).all() and (pw["selection"].to_numpy() == pr["selection"].to_numpy()).all()
+    okp = engine.clv_mask(pr, config)  # sélections du filtre proportionnel, mesurées en power
+    clv_pw = np.log(pw["odds"] / pw["fair_close"])
+    out["clv_filter_propfilter_power"] = float(np.nanmean(clv_pw[okp])) if okp.any() else float("nan")
+    return out
+
+
+OLD_PROP_RESULTS = OUT_DIR / "results_v2_proportionnel_avant_audit.pkl"
+
+
+def remeasure_clv(bets: pd.DataFrame, m: pd.DataFrame, method: str) -> np.ndarray:
+    """CLV des paris SIMPLES ``bets`` (libellés « match_id:sélection@cote ») recalculée avec la clôture
+    dévigorée par ``method``. Sert à remesurer les paris du rapport d'avant l'audit (filtre proportionnel)."""
+    if bets is None or not len(bets):
+        return np.array([])
+    mi = m.set_index("match_id")
+    fair, _ = engine.closing_fair_odds(mi, method)
+    row = {k: i for i, k in enumerate(mi.index)}
+    col = {s: j for j, s in enumerate(engine.SELECTIONS)}
+    out = []
+    for lab, odds in zip(bets["label"], bets["odds"]):
+        if " + " in lab:
+            out.append(np.nan)
+            continue
+        mid, sel = lab.split("@")[0].rsplit(":", 1)
+        out.append(float(np.log(float(odds) / fair[row[mid], col[sel]])) if mid in row else np.nan)
+    return np.asarray(out, dtype=float)
+
+
+def before_audit_table(m_dev: pd.DataFrame, m_all: pd.DataFrame | None, config: dict[str, Any]) -> dict[str, Any]:
+    """Sensibilité : paris du backtest v2 d'AVANT l'audit (filtre et CLV proportionnels, fichier
+    ``results_v2_proportionnel_avant_audit.pkl``) remesurés avec la clôture « power ». Ce sont les chiffres
+    de l'objection 15 (ex. mélange v2 pseudo-test −1,0 % -> −6,0 %). Aucune simulation refaite."""
+    if not OLD_PROP_RESULTS.exists():
+        return {}
+    with open(OLD_PROP_RESULTS, "rb") as f:
+        old = pickle.load(f)
+    meth = metrics.devig_method(config)
+    out: dict[str, Any] = {}
+    for pk in ("validation", "pseudo", "2526"):
+        r = old["periods"][pk]
+        mm = m_all if pk == "2526" else m_dev
+        mm = mm[mm["match_id"].isin(r["match_ids"])]
+        for vk, v in r["variants"].items():
+            if v["combos"]:
+                continue
+            b = v["bets"]
+            cp = remeasure_clv(b, mm, meth)
+            out[f"{pk}::{vk}"] = {"n": int(len(b)), "won": int(b["won"].sum()) if len(b) else 0,
+                                  "mean_odds": float(b["odds"].mean()) if len(b) else float("nan"),
+                                  "clv_prop": float(b["clv"].mean()) if len(b) else float("nan"),
+                                  "clv_power": float(np.nanmean(cp)) if len(cp) else float("nan"),
+                                  "clv_prop_lo": v["metrics"].get("clv_lo", float("nan")), "clv_prop_hi": v["metrics"].get("clv_hi", float("nan")),
+                                  "roi": v["metrics"]["roi"]}
+    return out
 
 
 def add_diagnostics(results: dict[str, Any], config: dict[str, Any]) -> None:
@@ -447,6 +549,8 @@ def add_diagnostics(results: dict[str, Any], config: dict[str, Any]) -> None:
     for key, r in results["periods"].items():
         for v in r["variants"].values():
             v["metrics"]["clv_lo"], v["metrics"]["clv_hi"] = clv_ci(v["bets"])
+            if "clv_prop" in v["bets"].columns:
+                v["metrics"]["clv_prop_lo"], v["metrics"]["clv_prop_hi"] = clv_ci(v["bets"].assign(clv=v["bets"]["clv_prop"]))
         if key == "abs_2425":
             continue
         _, _, seasons, _lo, _hi, _, _ = next(p for p in PERIODS if p[0] == key)
@@ -455,7 +559,11 @@ def add_diagnostics(results: dict[str, Any], config: dict[str, Any]) -> None:
         mm = (m_all if seasons == BURNT_SEASONS else m_dev)
         mm = mm[mm["match_id"].isin(r["match_ids"])]
         r["filter_only"] = filter_only_clv(mm, config)
+    if m_all is None:
+        m_all = load_all(config, True)
+    results["avant_audit"] = before_audit_table(m_dev, m_all, config)
     results["diagnostics"] = True
+    results["devig_method"] = metrics.devig_method(config)
 
 
 if __name__ == "__main__":

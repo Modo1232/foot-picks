@@ -103,6 +103,17 @@ def test_dc_walk_forward_does_not_use_future(synth: pd.DataFrame) -> None:
     assert not np.allclose(a.loc[later, "dc_p_h"], b.loc[later, "dc_p_h"])
 
 
+def test_dc_independent_of_future_seasons_and_row_order(synth: pd.DataFrame) -> None:
+    """Objection 22 (audit phase 3) : tri stable (date, match_id) -> les probas d'une saison sont
+    identiques BIT À BIT, que les saisons futures soient chargées ou non et quel que soit l'ordre des lignes."""
+    kw = {"xi": 0.003, "min_train_matches": 100}
+    a = walk_forward_dc(synth[synth["season"] <= "1718"], **kw)
+    b = walk_forward_dc(synth.sample(frac=1.0, random_state=7), **kw)  # toutes les saisons, lignes mélangées
+    ids = [i for i in synth.loc[synth["season"] == "1718", "match_id"] if i in a.index]
+    assert len(ids) > 100
+    assert float((a.loc[ids] - b.loc[ids]).abs().max().max()) == 0.0
+
+
 def test_full_pipeline_does_not_use_future(synth: pd.DataFrame) -> None:
     dates = sorted(synth.loc[synth["season"] == "1819", "date"].unique())
     d0 = dates[len(dates) // 2]

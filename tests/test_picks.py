@@ -74,9 +74,15 @@ def fake_predict(p: dict[str, tuple[float, float, float]]):
     return f
 
 
+def calendar_of(con) -> pd.DataFrame:
+    """Calendrier de contrôle (objection 18) : ici, les matchs insérés par les tests eux-mêmes."""
+    ev = pd.read_sql_query("SELECT DISTINCT match_id, league, home_team, away_team FROM odds_snapshots", con)
+    return ev.assign(date=ev["match_id"].str.split("_").str[1])[["league", "date", "home_team", "away_team"]]
+
+
 def today(con, cfg, probs, snapshot_fn=None, prudent=False, leagues=None):
     return run_today(con, cfg, DAY, NOW, snapshot_fn=snapshot_fn, leagues_today=leagues or {"L1": 3},
-                     predict_fn=fake_predict(probs), prudent=prudent)
+                     predict_fn=fake_predict(probs), prudent=prudent, calendar=calendar_of(con))
 
 
 # ----------------------------------------------------------------------------- today
@@ -347,7 +353,7 @@ def test_settle_bankrolls_and_clv(con, cfg):
     p = state.picks_df(con).iloc[0]
     assert p["result"] == "gagné" and p["profit_fictive"] == pytest.approx(2.0 * 1.40)
     from footpicks.markets import devig
-    fair = 1 / devig(np.array([2.10, 3.5, 3.9]))[0]
+    fair = 1 / devig(np.array([2.10, 3.5, 3.9]), method="power")[0]  # même dévigoration que le backtest
     assert p["clv_ref"] == "pinnacle" and p["clv"] == pytest.approx(np.log(2.35 / fair))
     bk = state.bankrolls(con, cfg)
     assert bk["fictive"] == pytest.approx(102.80) and bk["real"] == pytest.approx(100 + 2.0 * 1.35)

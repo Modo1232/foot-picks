@@ -8,9 +8,51 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from footpicks.markets import devig
 from footpicks.models.common import MARKETS, brier_rows, logloss_rows, market_probs, outcome_targets
 
 log = logging.getLogger("footpicks.backtest.metrics")
+
+# --------------------------------------------------------------------------- dévigoration de MESURE (CLV, filtre, go/no-go)
+# Objections 15-16 de l'auditeur (phase 3) : la méthode proportionnelle surestime la proba des
+# outsiders, donc sous-estime leur cote équitable de clôture et gonfle la CLV des cotes longues
+# (Bet365 > 6 : fréquence observée 9,63 %, proportionnelle 10,62 %, power 9,97 %). Toute MESURE
+# (CLV, proba équitable de clôture, consensus du filtre CLV, référence go/no-go) utilise donc
+# « power » par défaut (config ``metrics.devig_method``). C'est une correction de mesure, pas un
+# réglage : aucune règle ni aucun seuil n'est modifié. La proportionnelle reste calculée en sensibilité.
+DEFAULT_DEVIG = "power"
+SENSITIVITY_DEVIG = "proportional"
+
+
+def devig_method(config: dict[str, Any] | None = None) -> str:
+    """Méthode de dévigoration des MESURES : ``config.metrics.devig_method`` (défaut « power »)."""
+    m = ((config or {}).get("metrics") or {}).get("devig_method", DEFAULT_DEVIG)
+    if m not in ("proportional", "power", "shin"):
+        raise ValueError(f"metrics.devig_method inconnue : {m!r}")
+    return m
+
+
+def fair_probs(odds: Any, method: str | None = None) -> np.ndarray:
+    """Probas équitables (sans marge) d'un marché complet, méthode de mesure (défaut « power »).
+    ``odds`` : liste des cotes d'un marché (H, D, A ou Over, Under) ou tableau (n, k)."""
+    return devig(np.asarray(odds, dtype=float), method=method or DEFAULT_DEVIG)
+
+
+def clv_log(taken_odds: Any, fair_close_odds: Any) -> np.ndarray | float:
+    """CLV = log(cote prise / cote équitable de clôture)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = np.log(np.asarray(taken_odds, dtype=float) / np.asarray(fair_close_odds, dtype=float))
+    return float(out) if np.ndim(out) == 0 else out
+
+
+def clv_from_close(taken_odds: float, close_market_odds: Any, idx: int, method: str | None = None) -> float:
+    """CLV d'UNE sélection : ``close_market_odds`` = cotes de clôture du marché complet (référence,
+    ex. Pinnacle H/D/A), ``idx`` = position de la sélection. Méthode « power » par défaut.
+    C'est la fonction à utiliser en direct (``picks/settle``, go/no-go) comme dans le backtest."""
+    p = fair_probs(close_market_odds, method)
+    if p.ndim != 1 or not np.isfinite(p[idx]) or p[idx] <= 0:
+        return float("nan")
+    return float(np.log(float(taken_odds) * p[idx]))
 
 N_BOOT = 10_000
 MODEL_LABELS = {"blend_": "Mélange", "dc_": "Dixon-Coles", "gbm_": "GBM", "pin_open_": "Pinnacle ouverture", "pin_close_": "Pinnacle clôture"}
@@ -104,6 +146,11 @@ def bootstrap_roi(bets: pd.DataFrame, n_boot: int = N_BOOT, seed: int = 0) -> tu
         rois[i:j] = P[idx].sum(axis=1) / S[idx].sum(axis=1)
     lo, hi = np.percentile(rois, [2.5, 97.5])
     p = (1 + np.sum(rois <= 0)) / (n_boot + 1)
+    # Plancher « test du signe » (recalcul v2 après audit) : avec D journées/relevés, le bootstrap
+    # percentile ne voit jamais de ROI ≤ 0 si toutes sont gagnantes (p = 1/(B+1) avec UN seul pari
+    # gagnant). Sous l'hypothèse nulle symétrique, P(D journées toutes positives) = 0,5^D : la p-valeur
+    # ne peut pas être plus petite. Négligeable dès D ≥ 14 (< 1e-4) ; v1 non concernée.
+    p = max(p, 0.5 ** D)
     return float(lo), float(hi), float(p), rois
 
 
@@ -140,7 +187,7 @@ def bet_metrics(bets: pd.DataFrame, equity: pd.DataFrame, initial: float, n_boot
     if n == 0:
         res.update({"staked": 0.0, "profit": 0.0, "roi": np.nan, "ci_lo": np.nan, "ci_hi": np.nan, "p_value": 1.0, "hit": np.nan,
                     "mean_odds": np.nan, "months_pos": np.nan, "n_months": 0, "streak_n": 0, "streak_n_eur": 0.0, "streak_max_eur": 0.0,
-                    "dd_eur": 0.0, "dd_pct": 0.0, "clv_mean": np.nan, "clv_pos": np.nan, "clv_fallback": 0, "final_bankroll": initial,
+                    "dd_eur": 0.0, "dd_pct": 0.0, "clv_mean": np.nan, "clv_pos": np.nan, "clv_prop_mean": np.nan, "clv_fallback": 0, "final_bankroll": initial,
                     "n_days": 0, "n_simple": 0, "n_combine": 0})
         return res
     b = bets.sort_values(["date"], kind="stable")
@@ -166,6 +213,8 @@ def bet_metrics(bets: pd.DataFrame, equity: pd.DataFrame, initial: float, n_boot
             "dd_pct": dd_pct,
             "clv_mean": float(clv.mean()),
             "clv_pos": float((clv > 0).mean()),
+            # sensibilité (objection 15) : même paris, CLV avec la clôture dévigorée « proportionnelle »
+            "clv_prop_mean": float(b["clv_prop"].astype(float).mean()) if "clv_prop" in b.columns else np.nan,
             "clv_fallback": int(b["clv_fallback"].astype(bool).sum()),
             "final_bankroll": float(equity["bankroll"].iloc[-1]) if not equity.empty else initial,
             "n_days": int(b["date"].nunique()),

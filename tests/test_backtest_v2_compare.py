@@ -97,11 +97,20 @@ def test_rules_are_config_rules(results: dict) -> None:
 
 def test_holm_on_v2_variants_only(results: dict) -> None:
     n = sum(1 for r in results["periods"].values() if r["tested"] for v in r["variants"].values() if v["model"] != "v1_blend")
-    assert results["n_holm"] == n == 3 * 2 * 3 * 2  # 3 périodes testées × 2 modèles v2 × 3 sources × combinés oui/non
-    for r in results["periods"].values():
+    assert results["n_holm_raw"] == n == 3 * 2 * 3 * 2  # 3 périodes testées × 2 modèles v2 × 3 sources × combinés oui/non
+    # objection 24 : doublons (même suite de paris dans la même période) retirés avant Holm
+    sigs = {(pk, v2.bets_signature(v["bets"])) for pk, r in results["periods"].items() if r["tested"]
+            for v in r["variants"].values() if v["model"] != "v1_blend"}
+    assert results["n_holm"] == len(sigs) < n
+    for pk, r in results["periods"].items():
         for v in r["variants"].values():
             if r["tested"] and v["model"] != "v1_blend":
-                assert v["metrics"]["p_holm"] >= v["metrics"]["p_value"] - 1e-12
+                mt = v["metrics"]
+                assert mt["p_holm"] >= mt["p_value"] - 1e-12
+                if mt.get("holm_duplicate_of"):
+                    rp, rv = mt["holm_duplicate_of"].split("::")
+                    rep = results["periods"][rp]["variants"][rv]
+                    assert mt["p_holm"] == rep["metrics"]["p_holm"] and v2.bets_signature(v["bets"]) == v2.bets_signature(rep["bets"])
     assert results["n_trials_v2_backtest"] == 3  # un lancement journalisé par période testée
 
 

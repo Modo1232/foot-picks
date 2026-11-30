@@ -15,6 +15,7 @@ import pandas as pd
 
 from footpicks.backtest.engine import CANDIDATE_COLUMNS
 from footpicks.backtest.metrics import bootstrap_roi
+from footpicks.clock import RESULT_DELAY, info_cutoff_of_dates
 from footpicks.config import path_of
 from footpicks.picks.odds import ENGINE_MARKET, MARKET_SELECTIONS, SEL_OUTCOMES, book_label, fair_probs
 from footpicks.secrets import get_key
@@ -53,7 +54,7 @@ def live_candidates(events: pd.DataFrame, probs: pd.DataFrame, odds: dict, confi
                 idx = {"H": 0, "D": 1, "A": 2, "Over": 0, "Under": 1}[k]
                 best = max(cand_books, key=lambda b: cand_books[b][idx])
                 o = float(cand_books[best][idx])
-                pc = fair_probs(books, exclude=best)
+                pc = fair_probs(books, exclude=best, config=config)
                 p_market = float(pc[idx]) if len(pc) else np.nan
                 p_model = float(probs.at[mid, prefix + PROB_OF[sel]])
                 if not np.isfinite(p_model):
@@ -85,8 +86,67 @@ def min_acceptable_odds(p_model: float, p_market: float, config: dict[str, Any])
     return round(max(need[0], c), 2)
 
 
+# --------------------------------------------------------------------------- relevé (objection 17)
+# Le live suit la cadence du backtest v2 (``backtest.group_by: cutoff``) : une décision par RELEVÉ
+# ``info_cutoff`` (vendredi 12:00 pour les matchs ven.→lun., mardi 12:00 pour mar.→jeu.), plafonds
+# de 2 propositions et 4 € par relevé (et non par jour civil), bankroll = initiale + gains des
+# propositions dont le résultat est connu AVANT le relevé (coup d'envoi + 2 h < relevé).
+# Heure du relevé : 12:00 à Londres (les dates de match football-data / ``match_id`` sont à Londres).
+CUTOFF_TZ = "Europe/London"
+
+
+def group_of(day: str) -> pd.Timestamp:
+    """Relevé (``info_cutoff``, naïf, heure de Londres) d'un match joué le jour ``day``."""
+    return pd.Timestamp(info_cutoff_of_dates([str(day)[:10]])[0])
+
+
+def group_cutoff_utc(group: pd.Timestamp) -> pd.Timestamp:
+    return pd.Timestamp(group).tz_localize(CUTOFF_TZ).tz_convert("UTC")
+
+
+def group_days(group: pd.Timestamp) -> list[str]:
+    """Dates (Londres) couvertes par un relevé : ven.→lun. (vendredi) ou mar.→jeu. (mardi)."""
+    g = pd.Timestamp(group).normalize()
+    n = 4 if g.weekday() == 4 else 3
+    return [(g + pd.Timedelta(days=i)).strftime("%Y-%m-%d") for i in range(n)]
+
+
+def picks_of_group(picks: pd.DataFrame, group: pd.Timestamp) -> pd.DataFrame:
+    """Propositions déjà ÉMISES pour les matchs du relevé (tous statuts, annulées comprises : une
+    proposition annulée par ``lineups`` a déjà consommé sa place, comme dans le backtest qui décide une fois)."""
+    if picks.empty:
+        return picks
+    g = pd.to_datetime(info_cutoff_of_dates(picks["decision_date"].astype(str).str[:10]))
+    return picks[np.asarray(g == pd.Timestamp(group))]
+
+
+def group_bankroll(picks: pd.DataFrame, config: dict[str, Any], group: pd.Timestamp) -> float:
+    """Bankroll (fictive : toutes les propositions non annulées) au DÉBUT du relevé : seules comptent les
+    propositions réglées dont le résultat est connu avant le relevé (coup d'envoi + 2 h < relevé),
+    exactement comme ``simulate_rules`` (``result_time < cutoff``)."""
+    initial = float(config["bankroll"]["initial"])
+    if picks.empty:
+        return initial
+    s = picks[(picks["status"] != "annulée") & picks["profit_fictive"].notna()]
+    if s.empty:
+        return initial
+    rt = pd.to_datetime(s["kickoff_utc"], utc=True, errors="coerce") + RESULT_DELAY
+    # coup d'envoi inconnu : lendemain 00:00 (Londres), comme ``simulate_rules`` sans result_time
+    fb = (pd.to_datetime(s["decision_date"].astype(str).str[:10]) + pd.Timedelta(days=1)).dt.tz_localize(CUTOFF_TZ)
+    rt = rt.fillna(fb.dt.tz_convert("UTC"))
+    return initial + float(s.loc[np.asarray(rt < group_cutoff_utc(group)), "profit_fictive"].astype(float).sum())
+
+
+def group_caps(picks: pd.DataFrame, config: dict[str, Any], group: pd.Timestamp) -> tuple[int, float, set[str]]:
+    """(propositions restantes, mise restante en €, matchs déjà pris) pour le relevé."""
+    em = picks_of_group(picks, group)
+    n_left = int(config["picks"]["max_per_day"]) - len(em)
+    stake_left = float(config["bankroll"]["max_daily_stake"]) - (float(em["stake"].fillna(0).sum()) if not em.empty else 0.0)
+    return n_left, round(stake_left, 6), set(em["match_id"]) if not em.empty else set()
+
+
 def adjusted_config(config: dict[str, Any], n_left: int, stake_left: float) -> dict[str, Any]:
-    """Plafonds restants de la journée (propositions déjà faites plus tôt le même jour)."""
+    """Plafonds restants du RELEVÉ (propositions déjà émises pour ce relevé, jours précédents compris)."""
     c = copy.deepcopy(config)
     c["picks"]["max_per_day"] = int(n_left)
     c["bankroll"]["max_daily_stake"] = float(stake_left)

@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from footpicks.backtest.engine import consensus_fair_probs
+from footpicks.backtest.metrics import devig_method
 from footpicks.data import odds_api
 from footpicks.data.odds_api import (
     OddsApiClient,
@@ -166,17 +167,22 @@ def snapshot_time(rows: pd.DataFrame, match_id: str, bookmaker: str, market: str
     return None if r.empty else str(r["snapshot_utc"].max())
 
 
-def fair_probs(books: dict[str, list[float]], exclude: str | None = None) -> np.ndarray:
-    """Consensus sans marge (moyenne des probas proportionnelles), bookmaker proposé exclu."""
-    return consensus_fair_probs(books, exclude=exclude)
+def fair_probs(books: dict[str, list[float]], exclude: str | None = None, config: dict[str, Any] | None = None,
+               method: str | None = None) -> np.ndarray:
+    """Consensus sans marge, bookmaker proposé exclu, MÊME dévigoration que le backtest
+    (``metrics.devig_method`` : « power » par défaut, objection 15)."""
+    return consensus_fair_probs(books, exclude=exclude, method=method or devig_method(config))
 
 
-def reference_close(books: dict[str, list[float]], exclude: str | None = None) -> tuple[np.ndarray, str]:
-    """Référence de clôture pour la CLV : Pinnacle sans marge s'il est relevé, sinon le consensus."""
+def reference_close(books: dict[str, list[float]], exclude: str | None = None, config: dict[str, Any] | None = None,
+                    method: str | None = None) -> tuple[np.ndarray, str]:
+    """Référence de clôture pour la CLV : Pinnacle sans marge s'il est relevé, sinon le consensus
+    (bookmaker proposé exclu) ; dévigoration ``metrics.devig_method`` comme le backtest."""
+    method = method or devig_method(config)
     pin = books.get("pinnacle")
     if pin is not None and np.all(np.isfinite(pin)):
-        return devig(np.asarray(pin, dtype=float)), "pinnacle"
-    return consensus_fair_probs(books, exclude=exclude), "consensus"
+        return devig(np.asarray(pin, dtype=float), method=method), "pinnacle"
+    return consensus_fair_probs(books, exclude=exclude, method=method), "consensus"
 
 
 def model_market_inputs(odds: dict[str, dict[str, dict[str, list[float]]]], match_id: str) -> dict[str, float]:
@@ -195,6 +201,15 @@ def model_market_inputs(odds: dict[str, dict[str, dict[str, list[float]]]], matc
     if tot:
         out["avg_o25"], out["avg_u25"] = np.mean(list(tot.values()), axis=0)
     return out
+
+
+def events_between(rows: pd.DataFrame, days: Iterable[str]) -> pd.DataFrame:
+    """Matchs (un par match_id) du relevé dont la date à Londres est dans ``days``."""
+    if rows.empty:
+        return pd.DataFrame(columns=["match_id", "league", "home_team", "away_team", "commence_utc", "event_id"])
+    ev = rows.dropna(subset=["match_id"]).drop_duplicates("match_id")
+    ev = ev[ev["match_id"].str.split("_").str[1].isin(set(days))]
+    return ev[["match_id", "league", "home_team", "away_team", "commence_utc", "event_id"]].reset_index(drop=True)
 
 
 def events_on(rows: pd.DataFrame, day: str) -> pd.DataFrame:
