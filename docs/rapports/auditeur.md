@@ -86,3 +86,96 @@ aucun pari après le STOP (DC : 49,06 € et 49,52 €, puis 57 et 144 jours STO
     écart 0,0 ; DC (fork) relancé après LightGBM : identique, sans blocage. Holdout réel brouillé à partir du 2025-11-01 : 467 matchs ≤ D identiques
     (écart 0,0) ; `probs_holdout.pkl` et `probs_validation.pkl` reproduits à 0,0 par le code actuel. Correction : figer `force_col_wise=True`
     (LightGBM choisit sinon le mode selon une mesure de temps), et faire afficher par le test l'assertion et l'écart max en cas d'échec.
+
+## Phase 3 (v2) — horloge, modèle sans marché, filtre CLV, combinés, API, mode live
+Vérifications : `tests/audit/test_audit_v2.py` (22 tests rapides, ~45 s : 17 réussis, 3 xfail stricts = objections 18, 20, 22 ;
+2 tests `slow`, `FOOTPICKS_SLOW=1`). Scripts d'expérience dans le scratchpad. Aucun code d'un autre agent modifié ; seul ajout hors
+`tests/audit/test_audit_v2.py` : `tests/audit/conftest.py` (déclare le marqueur `slow`).
+
+### Vérifié sans objection
+- **Horloge `info_cutoff` (piste 1).** Brouillage de tout match non terminé au relevé C (buts, stats, xG, clôtures) et des cotes d'ouverture des
+  matchs relevés après C, puis chaîne complète v2 (`predict_walk_forward(version="v2")`, DC + GBM + `nomkt_` + `blend_`) sur 2324, C = ven. 09/02/2024 12:00 :
+  **1 092 matchs identiques à 0,0**, dont les 48 de la fenêtre (4 vendredi soir, 22 samedi, 19 dimanche, 3 lundi) ; matchs après C : écart 0,76.
+  Features (tous les groupes, `abs_` et `lineup_` compris, hors `mktmove_`) et DC : 0,0 aussi pour un mardi (30/01/2024 : mar./mer./jeu.), un vendredi
+  avant 1920 sans heure (08/02/2019, résultat = lendemain 00:00), le mardi de Noël 2018 et un vendredi 2021. Aucun coup d'envoi mardi/vendredi avant 12:30
+  (1920-2425), 0 coup d'envoi à une autre date que `date`. Cas limites synthétiques (ven. soir, sam.→dim., lun.→mar., < 1920) : conformes au contrat.
+- **Sans marché (piste 4).** `nomkt` = DC + GBM sur les seules entrées DC (`feature_groups: []`, `pin_` absent, assertion dans `run_models`, `w_xg = 0`) ;
+  DC n'utilise que les buts. Test `slow` : toutes les colonnes de cotes brouillées -> `dc_`, `gbm_`, `nomkt_` identiques, `blend_` change.
+- **Absences (piste 2).** `abs` est dans `LATE_FEATURE_GROUPS`, jamais dans le modèle du vendredi (v1 : `mkt` seul ; v2 : aucun groupe) ni dans le live.
+  Contrôle « suspension Red Card » refait : rouge dans le match lui-même 9,4 % (30/318 dom., 33/336 ext.) contre 9,4 % / 8,5 % de base ;
+  rouge au match précédent 66 % : pas de contamination post-match visible (sans preuve de date).
+- **v1/v2 (piste 5).** Mêmes `match_id` pour les 3 modèles × 3 sources dans chaque période ; Holm = 42 (3 périodes × 2 modèles v2 × 3 sources × combinés
+  oui/non + 6 absences) ; `count_trials()` = 110 lignes = 87 essais de sélection (52 DC, 24 ablations, 8 variantes, 3 ablations couvertes) + 23 lectures /
+  diagnostics. +89 % (sans marché, validation, p brute 0,046, Holm 1,0) et +76 % (2526 grillée) sont bien donnés comme bruit.
+- **2526 (piste 8).** Aucune ligne de sélection ne la contient ; `log_trial` refuse 2526 hors `holdout` ; les 2 lectures v2 de 2526 (11:08-11:10 le 30/11)
+  sont postérieures à la dernière sélection v2 (29/11 22:17) ; `tuning_v2` (`assert_no_holdout`) et `combos` (assertion) la refusent.
+- **Clés (pistes 7, d).** Clé The Odds API (32 caractères, `be3…`) cherchée octet par octet dans `data/` (dont `data/raw/odds_api`, 3 relevés, et
+  `data/live/state.sqlite`), `docs/`, `src/`, `tests/` : **0 fichier**. Cache = corps JSON de la réponse seulement ; l'URL n'est jamais écrite ;
+  API-Football passe la clé en en-tête ; `_SUSPENDED.json` = {fetched_at, error}. Branche `footpicks-state` : `state.sqlite`, `_SUSPENDED.json`,
+  rapports HTML, ni `.env` ni clé (tables relues). Aucune fonction ne peut placer un pari (aucun POST, aucun domaine de bookmaker, aucun identifiant).
+- **Live (b).** `live_candidates` exclut le bookmaker proposé du consensus (`consensus_fair_probs(exclude=best)`) ; seul bookmaker relevé -> sa propre
+  référence -> le filtre ne passe jamais (prudent). Réutilise `evaluate_day_options` (mêmes règles de choix, Kelly, cote ≥ 1,50, filtre CLV).
+
+### Objections
+15. **MAJEUR — La CLV positive du « filtre seul » et des variantes v2 est un artefact de la méthode proportionnelle appliquée à la clôture.**
+    Le filtre ne laisse passer que des cotes longues (moyenne 8,8), où la méthode proportionnelle surestime la proba de l'outsider, donc sous-estime la cote
+    équitable de clôture et gonfle la CLV. Preuve (Bet365, cote ≥ 1,50, 1617-2425, 1 638 sélections du filtre seul) : CLV proportionnelle **+0,75 %**,
+    CLV « power » **−4,45 %** ; au-delà de la cote 12 : +3,8 % contre −7,9 %. Calibration des cotes Bet365 > 6 (4 932) : fréquence observée 9,63 %,
+    proportionnelle 10,62 %, power 9,97 %. Variantes v2 recalculées en « power » : pseudo-test mélange v2 −1,0 % -> **−6,0 %**, sans marché +0,5 % -> **−5,7 %**,
+    mélange v1 +0,2 % -> −4,8 % ; validation sans marché +2,2 % -> −2,4 %. Le verdict « ARGENT RÉEL : NON » tient, mais la phrase « le filtre seul donne
+    +0,4 % » et toute CLV positive sur cotes longues sont fausses, et le critère go/no-go (« CLV > +1 % », référence Pinnacle proportionnelle dans
+    `picks/settle`) favorise exactement ces cotes : une stratégie à −4 % peut afficher +1 %. Le critère ROI (borne basse IC > 0) limite le risque, sans l'annuler.
+    Le consensus d'ouverture contient bien Bet365 (et Pinnacle en repli), mais cela rend le filtre plus dur, pas plus facile ; la régression vers la
+    moyenne ne crée pas la CLV ici : c'est la méthode de dévigoration.
+    Correction : CLV et filtre avec « power » (ou Shin) ; rapporter la CLV par tranche de cote ; plafonner la cote (≤ 4) ou exiger une CLV positive
+    en « power » au go/no-go ; refaire le tableau « filtre seul ».
+16. **MAJEUR — « Sans marché v2 · FR simulée » affiche une CLV +9,6 % [+4,0 ; +17,1] (seul IC hors de 0 du rapport) avec 0 pari gagné sur 18 (cote 15,1).**
+    Preuve : la cote FR simulée recopie la cote Pinnacle d'ouverture ; le filtre ne garde que les cas où Pinnacle ouverture ≫ moyenne (lignes aberrantes)
+    et la clôture proportionnelle fait le reste : CLV power = +0,07 % (validation) ; pseudo-test +1,9 % -> **−11,7 %**, 0 gagné sur 36 (attendu ≈ 3).
+    Aucun bookmaker français n'offrirait ces cotes. Correction : marquer ces lignes « artefact de simulation » dans le HTML, exclure la FR simulée des
+    variantes à cotes > 6, ou la retirer du Holm.
+17. **MAJEUR — Le live n'applique pas les règles du backtest v2.** Backtest : une décision par relevé (ven./mar. 12:00), 2 propositions et 4 € par
+    relevé (≤ 4 propositions / 8 € par semaine), bankroll = paris réglés avant le relevé, cotes d'ouverture, référence de marché = moyenne football-data.
+    Live (`today.run_today`) : 2 propositions et 4 € **par jour civil** (`decision_date == day`), soit jusqu'à 14 / 28 € par semaine, bankroll
+    min(réelle, fictive), cotes du matin du match, consensus The Odds API (6 à 10 bookmakers). Le backtest ne mesure donc ni le risque ni la cadence du live.
+    Correction : regrouper le live par `info_cutoff` (ou refaire le backtest par jour), et le dire dans le rapport.
+18. **MAJEUR — Appariement des noms : la règle « inclusion de mots » produit d'autres faux appariements, acceptés sans vérification.**
+    Preuve (candidats L1 2627 réels) : `resolve_names(["Paris Saint-Germain", "Paris FC"])` -> **les deux sur Paris FC** (« paris » ⊂ {paris, saint, germain}),
+    l'alias est écrit `verified=0` et utilisé aussitôt ; « Paris Saint Germain » (sans tiret) n'est sauvé que par l'alias API-Football. Même mécanisme :
+    Inter Milan -> Milan (difflib, corrigé à la main), Sheffield Wednesday -> Sheffield United (difflib sur tout l'historique). Aucun contrôle d'injectivité :
+    deux équipes d'un même relevé peuvent devenir la même. État actuel : 67 alias api_football/odds_api, tous vers une équipe connue du championnat,
+    0 doublon dans les 45 événements de `odds_snapshots` (aucune équipe deux fois le même jour). Règle sûre proposée : (1) un alias non vérifié ne sert
+    JAMAIS à une proposition (le match est ignoré et signalé) ; (2) inclusion de mots seulement si le mot commun n'est pas un toponyme partagé par deux
+    candidats (Paris, Milan, Madrid, Manchester, Sheffield…) et sans mot restant non expliqué ; (3) injectivité par relevé ; (4) contrôle croisé du
+    calendrier (le couple domicile/extérieur doit exister à cette date dans fixtures.csv / API-Football).
+19. **MINEUR — `joint_ratio = 0,775` n'est pas celui du modèle utilisé.** Calcul juste (obs/attendu par grappes de dates, 2 000 tirages, 2223-2425, jamais 2526),
+    mais : moyenne de 6 couples modèle × cotes à poids égal (33 333 paires pour DC et GBM, 7 796 + 416 pour le mélange) : DC 0,67-0,70 et GBM 0,83-0,85
+    dominent ; le mélange + Bet365 donne 1,05 [0,91 ; 1,19] (non rejeté) ; probas v1 d'avant l'horloge v1.1 (`probs_validation.pkl`) ; paires « même date »
+    et non « même relevé ». Sans effet aujourd'hui (combinés désactivés, 0 combiné proposé). Correction : ratio par modèle (v2), par relevé, ou mieux
+    une correction par jambe (calibration des p d'edge > 0), et la ré-estimer avant toute activation.
+20. **MINEUR — La clé The Odds API peut apparaître en clair dans un journal.** `python -m footpicks.data.odds_api --verbose` met la racine en DEBUG :
+    urllib3 journalise l'URL complète `…?apiKey=<clé>` (prouvé avec un serveur local et une fausse clé : xfail strict). Rien sur disque aujourd'hui
+    (CLI live en INFO, .bat en INFO). `mask()` écrit aussi 4 caractères de la clé dans les journaux GitHub (non masqués par GitHub car partiels).
+    Correction : `logging.getLogger("urllib3").setLevel(logging.INFO)` dans les deux `main`, ou passer la clé hors URL si l'API le permet ; masque sans préfixe.
+21. **MINEUR — Quotas : deux compteurs et des trous.** La CLI données compte dans `footpicks.sqlite`, le live dans `state.sqlite` ; `seed_usage` recopie
+    main -> état avec `max` par jour (pas la somme : deux usages le même jour sont sous-comptés) et rien de état -> main (test : la CLI voit 2 crédits quand
+    442 sont consommés, jusqu'au prochain en-tête `x-requests-used`). Windows et GitHub Actions ont chacun leur `state.sqlite`. Vérification puis appel sans
+    verrou (deux processus passent ensemble) ; exception réseau -> aucun crédit enregistré. `budget --check` ne contrôle pas API-Football
+    (`af_status` affiché seulement). Dépassement borné à quelques crédits sous les 500 réels (budget 450). Correction : un seul compteur (state.sqlite
+    partout), `BEGIN IMMEDIATE` autour de check + record, enregistrer le coût prévu avant l'appel.
+22. **MINEUR — Reproductibilité : Dixon-Coles dépend des lignes futures présentes dans les données.** `df.sort_values("_d")` (tri non stable) change
+    l'ordre des matchs d'une même date selon la longueur du tableau : mêmes lignes, sommes dans un autre ordre. 2223 : 6,6·10⁻⁶ (DC) selon que 2425
+    est chargée ou non ; `probs_v2_dev.pkl` vs recalcul de 2324 seul : DC 2,3·10⁻⁶, mélange 1,5·10⁻⁴. Pas une fuite (brouiller le futur donne 0,0),
+    mais « identique bit à bit » dépend du jeu de saisons. Correction : `sort_values(["_d", "match_id"], kind="stable")`.
+23. **MINEUR — Absences : décision prise sur le pseudo-test.** 2223 a 0 % de couverture : `abs_` a été jugé sur 2324 -> 2425 (`ablation_couverte`),
+    c'est-à-dire sur le pseudo-test (« rien n'y est réglé »). Conservateur ici (groupe rejeté), mais à dire. Le diagnostic « relevé tardif » (cotes de
+    clôture) reste exposé à une liste compilée après la clôture : il ne doit jamais justifier l'ajout du groupe.
+24. **MINEUR — Holm sur 42 compte 18 doublons.** Les variantes « combinés activés » ont donné 0 combiné : elles sont identiques aux simples ; le Holm
+    est donc plus sévère que nécessaire (≈ 24 tests distincts). Sans effet sur le verdict (p brute minimale 0,046).
+25. **MINEUR — Garde-fous.** `scripts/check_secrets.py` ne voit que `NOM_MAJUSCULE=valeur` (une URL `?apiKey=…` passe ; test) et plante hors dépôt git.
+    Workflow : `${{ inputs.command }}` interpolé dans le shell (liste fermée, risque faible) ; quota vérifié avant `settle` + `today` mais pas pour les
+    requêtes API-Football de `settle`.
+
+**Conclusion phase 3** : pas de fuite d'horloge ni de cote dans le modèle sans marché (expériences à 0,0) ; 2526 n'a servi à aucun réglage. Mais
+les CLV positives du rapport v2 (filtre seul, variantes, FR simulée) sont des artefacts de dévigoration sur cotes longues (15, 16) ; le live ne suit
+pas la cadence du backtest (17) ; l'appariement des noms peut encore produire un faux match (18).
