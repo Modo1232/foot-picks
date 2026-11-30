@@ -8,7 +8,8 @@ Code : `src/footpicks/picks/` (today, lineups, confirm, settle, report, budget, 
 - `today [--date] [--prudent] [--model v1|v2] [--max-calls N] [--offline]` : fixtures.csv (football-data, gratuit) dit quels
   championnats jouent ; relevé The Odds API de ces seuls championnats (coût calculé avant chaque appel, refus si dépassement,
   réserve de 2 crédits/jour restant pour `lineups`, relevé de moins de 3 h réutilisé) ; probas du modèle figé ; règles v2
-  via `evaluate_day_options` (combinés désactivés, filtre CLV, cote ≥ 1,50, Kelly 1/4, 2 €/4 €, STOP à 50 €).
+  via `evaluate_day_options` (combinés désactivés, filtre CLV, cote ≥ 1,50, Kelly 1/4, 2 € par proposition,
+  2 propositions / 4 € **par relevé** depuis l'audit, STOP à 50 €).
   Candidat = meilleure cote Winamax/Betclic ; `p_market` = `consensus_fair_probs` des AUTRES bookmakers relevés.
   Affiche tous les champs demandés, « Aucun pari aujourd'hui, mieux vaut ne pas miser », le bandeau go/no-go et, avec
   `--prudent` (seuil `picks.prudent.min_prob` = 0,75), une section INFORMATIVE avec EV et « taux de réussite élevé ≠ gain ».
@@ -54,3 +55,52 @@ Crédits : en-tête The Odds API **495 restants / 500** (5 utilisés ce mois) ; 
 - `lineups` horaire : fenêtre 40-105 min (une relecture par proposition), pas exactement 60-75 min.
 - Mes fichiers en cours ont été inclus dans le commit 6b712eb d'un autre agent ; je n'ai fait ni commit ni push.
 - Tests : `tests/test_picks.py` (26) + `tests/test_picks_tasks.py` (3) = 29 passés, sans réseau.
+
+## Corrections après audit (phase 3, objections 17, 18, 20, 21, 25 — 30/11/2026)
+Tests : `tests/test_picks_audit.py` (19, sans réseau), `tests/test_no_secrets.py` (+6) ; commande demandée : 118 passés, 3 ignorés.
+Dévigoration : le live utilise `metrics.devig_method` (« power ») de l'agent BACKTEST via `consensus_fair_probs(method=…)`
+pour le filtre CLV (consensus SANS le bookmaker proposé), `lineups` et la CLV de `settle` (référence Pinnacle ou consensus).
+
+- **17 — cadence du backtest.** `today` décide par RELEVÉ `info_cutoff` (vendredi 12:00 : matchs ven.→lun. ; mardi 12:00 :
+  mar.→jeu. ; heure de Londres, celle des `match_id`) : il examine tous les matchs encore à venir de la fenêtre, et les plafonds
+  2 propositions / 4 € comptent toutes les propositions déjà émises pour ce relevé, jours précédents compris (annulées comprises :
+  choix prudent, le backtest décide une seule fois). Plafonds atteints -> aucun relevé de cotes (0 crédit). Bankroll de décision =
+  bankroll fictive au DÉBUT du relevé (propositions réglées dont coup d'envoi + 2 h < relevé), comme `simulate_rules` ;
+  STOP si elle ou la bankroll suivie ≤ 50 €. `profit_fictive` n'est plus arrondi (même bankroll que le backtest). `lineups`
+  recalcule la mise avec la bankroll du relevé. Cœur commun `picks.today.propose`. Test d'équivalence : 3 tirages × 21 jours
+  × 3 matchs, live lancé CHAQUE matin (settle puis décision) = paris de `simulate_rules(group_by="cutoff")` (mêmes matchs,
+  sélections, mises, cotes ; même bankroll finale). Contrôle : avec un plafond par jour civil, le live ferait 34 propositions au
+  lieu de 12.
+- **18 — appariement sûr.** (1) Une proposition n'utilise qu'un nom identique au nom canonique ou un alias `verified=1`
+  (odds_api ou api_football) ; sinon le match est écarté avec un AVERTISSEMENT et l'alias listé par
+  `python -m footpicks aliases --review` (`--verify LIGUE "NOM" [--to CANONIQUE]`, `--reject`, `--clean-snapshots`).
+  (2) `best_match_safe` : un toponyme partagé (Paris, Milan, Manchester, Sheffield, Madrid… + tout mot présent dans deux
+  candidats) ne suffit jamais ; un mot restant appartenant à un autre candidat bloque l'inclusion de mots. (3) Injectivité par
+  relevé (deux noms -> une équipe : seul un nom sûr est gardé, sinon aucun ; une équipe deux fois le même jour : écartée).
+  (4) Calendrier : le couple domicile/extérieur doit exister à cette date dans fixtures.csv ou `af_fixtures` ; sans calendrier,
+  aucune proposition. `team_aliases.csv` : AUCUN faux alias PSG -> Paris FC ou Sheffield Wednesday -> Sheffield United n'y figurait
+  (Inter Milan -> Inter déjà corrigé) ; un test interdit ces pièges et toute contradiction avec l'appariement sûr.
+  `revalidate_snapshots` (relevés déjà stockés) : 0 événement mal apparié dans `state.sqlite` (1 442 cotes) et `footpicks.sqlite`.
+- **20 — journaux.** `install_log_redaction()` (import des clients, `main` des CLI données, CLI live) : urllib3/requests bridés à
+  WARNING + filtre qui remplace toute valeur `apiKey=`/`api_key=`/`key=`/`token=` par `***`. `mask()` n'affiche plus aucun
+  caractère de la clé (seulement sa longueur).
+- **21 — quotas.** Un seul compteur par API : `api_usage` de `state.sqlite` (`usage.counter_path()`), aussi pour la CLI données
+  et API-Football. `usage.reserve` : vérification + coût PRÉVU enregistrés dans une transaction `BEGIN IMMEDIATE` avant l'appel
+  (une erreur réseau laisse le coût compté), puis `usage.adjust` avec l'en-tête `x-requests-last`. `seed_usage` (recopie par max)
+  supprimé ; l'ancien compteur de `footpicks.sqlite` est absorbé une fois (max par jour, jamais la somme) puis vidé : fait sur les
+  bases réelles (3 lignes, 5/450 crédits The Odds API ce mois). Test : 16 fils pour un budget de 10 -> exactement 10 passent.
+- **25 — `scripts/check_secrets.py`.** Détecte aussi `apiKey=`/`api_key=`/`key=` suivis de ≥ 16 caractères alphanumériques ;
+  hors dépôt git (ou sans git) : parcours des fichiers en respectant `.gitignore` ; valeur jamais affichée ; pragma
+  `check-secrets: ignore` pour les valeurs factices des tests (`fake0fake1fake2fake3`, jamais une vraie clé). Dépôt : propre.
+- **Tests d'audit.** Les xfail des objections 18 et 20 ont été retirés (passages en XPASS après mes corrections ; marqueurs retirés
+  dans le même temps par l'agent BACKTEST) ; `test_check_secrets_misses_url_query_key` (objection 25) est inversé en
+  `test_check_secrets_detects_url_query_key` (valeur factice). `test_two_usage_counters_do_not_see_each_other` passe toujours
+  (il compare deux fichiers SQLite distincts) ; le compteur unique est couvert par `test_data_cli_and_live_share_one_counter`.
+
+### À faire par l'utilisateur
+- **16 alias The Odds API sont encore `verified=0`** (Alavés, Athletic Bilbao, Atlético Madrid, CA Osasuna, Celta Vigo, Deportivo
+  La Coruña, Elche CF, Espanyol, Málaga, Rayo Vallecano, Real Betis, Real Racing Club de Santander, Real Sociedad, AC Milan,
+  AS Roma, Atalanta BC). Je les juge corrects mais ne les ai PAS validés moi-même : la validation doit rester humaine. Tant qu'ils ne
+  le sont pas, les matchs concernés sont écartés (sauf si le même nom est vérifié côté API-Football : Celta, Espanyol, Rayo,
+  Betis, Sociedad, AC Milan, AS Roma passent). Relire : `python -m footpicks aliases --review`, puis `--verify LIGA "Alavés"` etc.
+- Hors périmètre ici : `budget --check settle` ne contrôle toujours pas le quota API-Football (objection 25, 3e point).
