@@ -140,4 +140,4 @@ def write_report(con, config: dict[str, Any], month: str | None = None, out_dir:
     return p
 
 
-__all__ = ["build_report", "write_report", "num"]
+__all__ = ["build_report", "num", "write_report"]

@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Callable
+from typing import Any
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pandas as pd
 
 from footpicks.backtest.engine import evaluate_day_options
@@ -75,7 +75,6 @@ def run_today(con, config: dict[str, Any], day: str, now: pd.Timestamp, *,
               prudent: bool = False, version: str = "v2") -> TodayResult:
     """Cœur testable sans réseau : ``snapshot_fn(leagues, allowed_credits)`` relève les cotes (ou
     None : pas d'appel), ``predict_fn(upcoming)`` renvoie les probas (dc_/gbm_/pin_/blend_)."""
-    lc = state.live_cfg(config)
     bk = state.bankrolls(con, config)
     decision_bk = min(bk["real"], bk["fictive"])
     picks_all = state.picks_df(con)
@@ -137,7 +136,7 @@ def run_today(con, config: dict[str, Any], day: str, now: pd.Timestamp, *,
         chosen = dec.chosen
         if dec.stopped:
             res.stopped = True
-    lineup_ok, lineup_txt = af_available()
+    _af_ok, lineup_txt = af_available()
     out = []
     for p in chosen:
         lg = p.legs[0]

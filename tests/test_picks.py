@@ -199,7 +199,7 @@ def test_take_snapshot_refuses_over_budget_without_calling(con, cfg):
         aliases_csv = ROOT / "src" / "footpicks" / "data" / "team_aliases.csv"
 
     cl = Client(con)
-    rep = take_snapshot(cl, ["L1", "EPL"], cfg, NOW, allowed_credits=1, reuse_hours=0)
+    rep = take_snapshot(cl, ["L1", "EPL"], cfg, NOW, allowed_credits=0, reuse_hours=0)
     assert cl.calls == 0 and set(rep.refused) == {"L1", "EPL"}
     rep = take_snapshot(cl, ["L1", "EPL", "SA"], cfg, NOW, allowed_credits=100, reuse_hours=0, max_calls=2)
     assert cl.calls == 2 and "SA" in rep.refused
@@ -224,8 +224,10 @@ def test_odds_client_refuses_call_over_monthly_budget(tmp_path):
 
 def test_monthly_plan_fits_quota(cfg):
     plan = budget.monthly_plan(cfg)
-    assert plan["per_league"] == request_cost(["h2h", "totals"], None, cfg["picks"]["live"]["bookmakers"]) == 2
-    assert plan["month_worst"] == (10 + 2) * 31 == 372 and plan["fits"]
+    assert plan["per_league"] == request_cost(cfg["picks"]["live"]["markets"], None, cfg["picks"]["live"]["bookmakers"])
+    assert plan["month_worst"] == (5 * plan["per_league"] + 2) * 31 and plan["fits"]
+    cfg["picks"]["live"]["markets"] = ["h2h", "totals"]
+    assert budget.monthly_plan(cfg)["month_worst"] == (10 + 2) * 31 == 372 <= 450
     assert plan["af_per_day_max"] <= plan["af_budget"]
 
 
@@ -387,8 +389,8 @@ def test_no_function_contacts_a_bookmaker():
     """Aucun accès réseau direct dans le mode live : seuls les clients de footpicks.data (The Odds API,
     API-Football, football-data) sont utilisés ; aucun domaine ni compte de bookmaker."""
     bad_net = re.compile(r"\bimport requests\b|requests\.(get|post|Session)|urllib\.request|http\.client|\bsocket\b|selenium|playwright")
-    bad_book = re.compile(r"winamax\.fr|betclic\.fr|https?://[^\s\"']*(winamax|betclic|pinnacle|unibet|pmu|netbet)", re.I)
-    login = re.compile(r"\b(login|password|mot de passe|place_bet|placer_pari)\b", re.I)
+    bad_book = re.compile(r"winamax\.fr|betclic\.fr|https?://[^\s\"']*(winamax|betclic|pinnacle|unibet|pmu|netbet)", re.IGNORECASE)
+    login = re.compile(r"\b(login|password|mot de passe|place_bet|placer_pari)\b", re.IGNORECASE)
     for f in PICK_SOURCES:
         src = f.read_text(encoding="utf-8")
         assert not bad_net.search(src), f

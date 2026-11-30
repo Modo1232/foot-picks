@@ -1,0 +1,177 @@
+# foot-picks — tâches planifiées du mode live. L'outil ne place JAMAIS de pari et ne se connecte à
+# aucun compte de bookmaker : il PROPOSE, l'utilisateur mise lui-même sur Winamax ou Betclic.
+#
+# Horaires (cron en UTC ; Paris = UTC+1 en hiver, UTC+2 en été) :
+#   today   : 07:41 UTC (08:41 / 09:41 à Paris) — settle d'abord, puis relevé des cotes + propositions
+#   lineups : chaque heure à :17 de 09:17 à 20:17 UTC — sort aussitôt, SANS appel d'API ni installation,
+#             s'il n'y a aucune proposition en attente (scripts/pending_check.py, bibliothèque standard)
+#   settle  : 22:43 UTC — règlement des propositions terminées (0 crédit)
+#   report  : le 1er du mois, 06:23 UTC — rapport HTML du mois précédent
+# Quotas : `python -m footpicks budget --check <commande>` refuse (code 3) toute commande qui ferait
+# dépasser 450 crédits/mois The Odds API (ou 90 requêtes/jour API-Football) ; la commande est alors sautée.
+#
+# Clés : Settings > Secrets and variables > Actions > New repository secret : ODDS_API_KEY et
+# API_FOOTBALL_KEY. Elles ne sont passées qu'en variables d'environnement, jamais affichées (le code
+# n'écrit que les 4 premiers caractères ; GitHub masque de toute façon les secrets dans les journaux).
+#
+# Persistance de l'état : la base data/live/state.sqlite (propositions, décisions, relevés de cotes,
+# compteurs de crédits) est commitée sur la branche dédiée `footpicks-state` (branche orpheline, sans
+# code). Choix : un commit est durable et daté (historique complet, consultable, réversible), alors
+# qu'un artefact expire (90 jours au plus) et qu'un cache peut être évincé — on perdrait la bankroll et
+# le compteur de crédits. Les données dérivées (base football-data, modèle) sont dans un cache :
+# leur perte ne coûte qu'une reconstruction (~5 min, 0 crédit). Dépôt PRIVÉ conseillé (historique de paris).
+name: foot-picks
+
+on:
+  schedule:
+    - cron: "41 7 * * *"
+    - cron: "17 9-20 * * *"
+    - cron: "43 22 * * *"
+    - cron: "23 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Commande à lancer"
+        type: choice
+        options: [today, lineups, settle, report]
+        default: today
+
+permissions:
+  contents: write
+
+concurrency:
+  group: footpicks-state
+  cancel-in-progress: false
+
+env:
+  STATE_BRANCH: footpicks-state
+  PYTHONPATH: src
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Commande
+        id: cmd
+        run: |
+          case "${{ github.event.schedule }}" in
+            "41 7 * * *")    c=today ;;
+            "17 9-20 * * *") c=lineups ;;
+            "43 22 * * *")   c=settle ;;
+            "23 6 1 * *")    c=report ;;
+            *)               c="${{ inputs.command }}" ;;
+          esac
+          echo "name=$c" >> "$GITHUB_OUTPUT"
+          echo "Commande : $c"
+
+      - name: Restaurer l'état (branche footpicks-state)
+        run: |
+          mkdir -p data/live data/raw/api_football
+          if git fetch --depth 1 origin "$STATE_BRANCH"; then
+            git show "FETCH_HEAD:state.sqlite" > data/live/state.sqlite || rm -f data/live/state.sqlite
+            git show "FETCH_HEAD:_SUSPENDED.json" > data/raw/api_football/_SUSPENDED.json 2>/dev/null \
+              || rm -f data/raw/api_football/_SUSPENDED.json
+          else
+            echo "Première exécution : pas encore de branche $STATE_BRANCH."
+          fi
+
+      - name: Propositions en attente ? (lineups seulement, aucun appel d'API)
+        id: pending
+        if: steps.cmd.outputs.name == 'lineups'
+        run: python3 scripts/pending_check.py data/live/state.sqlite --minutes 150
+
+      - name: Décider de continuer
+        id: go
+        run: |
+          if [ "${{ steps.cmd.outputs.name }}" = "lineups" ] && [ "${{ steps.pending.outputs.pending }}" = "0" ]; then
+            echo "Aucune proposition en attente : sortie immédiate."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.go.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Dépendances
+        if: steps.go.outputs.run == 'true'
+        run: pip install -e .
+
+      - name: Cache des données dérivées (football-data, modèle live)
+        if: steps.go.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/raw/football_data
+            data/footpicks.sqlite
+            data/models/live
+          key: footpicks-data-${{ github.run_id }}
+          restore-keys: footpicks-data-
+
+      - name: Base football-data et modèle (si absents du cache ; 0 crédit d'API)
+        if: steps.go.outputs.run == 'true' && steps.cmd.outputs.name != 'report'
+        run: |
+          [ -f data/footpicks.sqlite ] || python -m footpicks.data.build --no-understat
+          [ -f data/models/live/model_v2.pkl ] || python -m footpicks train --threads 2 --model v2
+
+      - name: Quota (refus si dépassement)
+        id: quota
+        if: steps.go.outputs.run == 'true'
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+        run: |
+          set +e
+          python -m footpicks budget --check "${{ steps.cmd.outputs.name }}"
+          rc=$?
+          if [ $rc -eq 3 ]; then
+            echo "::warning::Quota : ${{ steps.cmd.outputs.name }} refusé pour ne pas dépasser le budget d'API."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          elif [ $rc -ne 0 ]; then
+            exit $rc
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Lancer la commande
+        if: steps.go.outputs.run == 'true' && steps.quota.outputs.ok == 'true'
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+        run: |
+          case "${{ steps.cmd.outputs.name }}" in
+            today)   python -m footpicks settle; python -m footpicks today ;;
+            lineups) python -m footpicks lineups ;;
+            settle)  python -m footpicks settle ;;
+            report)  python -m footpicks report --month "$(date -u -d 'last month' +%Y-%m)" ;;
+          esac
+
+      - name: Sauvegarder l'état sur la branche footpicks-state
+        if: always() && steps.go.outputs.run == 'true'
+        run: |
+          [ -f data/live/state.sqlite ] || exit 0
+          git config user.name "foot-picks (tâche planifiée)"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          dir="$RUNNER_TEMP/state"
+          if git fetch --depth 1 origin "$STATE_BRANCH"; then
+            git worktree add --detach "$dir" FETCH_HEAD
+          else
+            git worktree add --orphan -b "$STATE_BRANCH" "$dir"
+          fi
+          cp data/live/state.sqlite "$dir/state.sqlite"
+          if [ -f data/raw/api_football/_SUSPENDED.json ]; then cp data/raw/api_football/_SUSPENDED.json "$dir/"; fi
+          if ls docs/rapports_mensuels/*.html >/dev/null 2>&1; then
+            mkdir -p "$dir/rapports_mensuels" && cp docs/rapports_mensuels/*.html "$dir/rapports_mensuels/"
+          fi
+          cd "$dir"
+          git add -A
+          git diff --cached --quiet && { echo "État inchangé."; exit 0; }
+          git commit -q -m "état ${{ steps.cmd.outputs.name }} $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q origin "HEAD:refs/heads/$STATE_BRANCH"

@@ -2,7 +2,7 @@
 
 * The Odds API : ``odds_api.monthly_budget`` crédits par mois civil (UTC). Coût d'un appel =
   marchés × régions ; ≤ 10 bookmakers nommés = 1 région. Un relevé ``today`` coûte donc
-  2 crédits (h2h + totals) par championnat qui joue ce jour-là ; ``lineups`` relit 1 marché par
+  1 crédit par marché (``picks.live.markets``, h2h seul) et par championnat qui joue ; ``lineups`` relit 1 marché par
   championnat concerné (1 crédit). ``today`` garde une réserve pour les ``lineups`` des jours
   restants du mois (``picks.live.lineups_reserve_per_day``).
 * API-Football : ``api_football.daily_budget`` requêtes par jour UTC (compteur ``api_usage``).
@@ -13,7 +13,6 @@ code 3 si la commande dépasserait le quota (utilisé par les tâches planifiée
 from __future__ import annotations
 
 import calendar
-import math
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -87,14 +86,15 @@ def monthly_plan(config: dict[str, Any], days: int = 31) -> dict[str, Any]:
     per_day = today + lineups
     worst = per_day * days
     budget = int(config["odds_api"].get("monthly_budget", 450))
-    af_per_day = 1 + max_picks + 1  # fixtures?date + 1 compo par proposition + résultats (settle)
+    af_per_day = 2 + max_picks + 1  # fixtures?date (cache 3 h : 2 fois au plus) + 1 compo par proposition + résultats
     return {
         "per_league": per_league, "today_max": today, "lineups_max": lineups, "per_day_max": per_day,
         "month_worst": worst, "budget": budget, "fits": worst <= budget,
         "reserve_per_day": int(lc.get("lineups_reserve_per_day", 2)),
         "af_per_day_max": af_per_day, "af_budget": int(config.get("api_football", {}).get("daily_budget", 90)),
         "lines": [
-            f"today   : {n_leagues} championnats × {per_league} crédits (h2h + totals, ≤ 10 bookmakers = 1 région)"
+            f"today   : {n_leagues} championnats × {per_league} crédit(s) ({len(lc.get('markets', ['h2h', 'totals']))} marché(s) × 1 région"
+            " : ≤ 10 bookmakers)"
             f" = {today} crédits/jour au maximum",
             f"lineups : {max_picks} propositions × 1 crédit (1 marché relu) = {lineups} crédits/jour au maximum",
             "settle / report : 0 crédit (résultats football-data)",
@@ -127,6 +127,3 @@ def check(command: str, con: sqlite3.Connection, config: dict[str, Any],
         return True, f"{head} ; {command} : 0 crédit."
     raise ValueError(f"commande inconnue : {command}")
 
-
-def ceil_div(a: int, b: int) -> int:
-    return int(math.ceil(a / b)) if b else 0

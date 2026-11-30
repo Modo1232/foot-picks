@@ -40,9 +40,11 @@ picks:
     state_db: data/live/state.sqlite   # propositions, décisions, relevés, compteurs d'API (gitignoré)
     model_version: v2
     bookmakers_offered: [winamax_fr, betclic_fr]   # où l'utilisateur mise lui-même
-    # ≤ 10 bookmakers = 1 région : 2 crédits (h2h + totals) par championnat, comme la config odds_api
+    # ≤ 10 bookmakers = 1 région ; 1 marché -> 1 crédit par championnat relevé.
     bookmakers: [winamax_fr, betclic_fr, pinnacle, unibet_fr, pmu_fr, netbet_fr, williamhill, marathonbet, betsson, sport888]
-    markets: [h2h, totals]
+    # totals retiré : relevé réel du 30/11/2026, Winamax et Betclic n'ont AUCUNE cote plus/moins 2,5 sur
+    # The Odds API (0/45 matchs SA + LIGA) -> aucune proposition possible, 1 crédit perdu par championnat.
+    markets: [h2h]
     max_odds_calls_per_run: 5
     snapshot_reuse_hours: 3            # un relevé plus récent est réutilisé (0 crédit)
     lineups_reserve_per_day: 2         # crédits gardés par jour restant du mois pour lineups

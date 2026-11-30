@@ -10,8 +10,9 @@ pour que l'utilisateur vérifie lui-même les absences. Aucun pari n'est placé.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -20,7 +21,7 @@ from footpicks.backtest.engine import clv_mask
 from footpicks.backtest.staking import StakeRules, stake_for
 from footpicks.picks import budget, state
 from footpicks.picks.core import AF_UNAVAILABLE, af_available, eur, min_acceptable_odds, num, offered_books, signed_pct
-from footpicks.picks.odds import SEL_OUTCOMES, SnapshotReport, book_label, book_odds, fair_probs, latest_odds
+from footpicks.picks.odds import SEL_OUTCOMES, SnapshotReport, book_odds, fair_probs, latest_odds
 
 log = logging.getLogger("footpicks.picks.lineups")
 

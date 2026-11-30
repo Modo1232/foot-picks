@@ -7,8 +7,9 @@ l'edge et ANNULE (ne pas miser) si edge ≤ 0 ou cote < 1,50. Une seule décisio
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 import pandas as pd
 
