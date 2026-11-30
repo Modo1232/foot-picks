@@ -1,0 +1,182 @@
+"""``python -m footpicks lineups`` : à lancer 60-75 min avant les coups d'envoi.
+
+Relit les cotes des matchs PROPOSÉS (1 crédit par championnat et marché, budget vérifié avant),
+récupère les compositions si API-Football est disponible, puis met à jour ou ANNULE chaque
+proposition (edge ≤ 0, cote < 1,50, filtre CLV KO, cote disparue). Chaque proposition est marquée
+« avant compo » ou « après compo ». Sans proposition en attente : sortie immédiate, aucun appel.
+Le modèle n'utilise pas les compositions (groupe ``lineup_`` non validé) : elles sont affichées
+pour que l'utilisateur vérifie lui-même les absences. Aucun pari n'est placé.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+from typing import Any, Callable
+
+import numpy as np
+import pandas as pd
+
+from footpicks.backtest.engine import clv_mask
+from footpicks.backtest.staking import StakeRules, stake_for
+from footpicks.picks import budget, state
+from footpicks.picks.core import AF_UNAVAILABLE, af_available, eur, min_acceptable_odds, num, offered_books, signed_pct
+from footpicks.picks.odds import SEL_OUTCOMES, SnapshotReport, book_label, book_odds, fair_probs, latest_odds
+
+log = logging.getLogger("footpicks.picks.lineups")
+
+API_MARKET = {"1X2": "h2h", "OU25": "totals"}
+
+
+def pending(con, config: dict[str, Any], now: pd.Timestamp, all_today: bool = False) -> pd.DataFrame:
+    """Propositions actives non réglées dont le coup d'envoi est dans la fenêtre
+    ``picks.live.lineups_window_min`` (minutes) et pas encore relues ; ``all_today`` : toutes celles à venir."""
+    p = state.picks_df(con, "status IN ('proposée', 'mise à jour') AND result IS NULL")
+    if p.empty:
+        return p
+    mins = (pd.to_datetime(p["kickoff_utc"], utc=True) - now).dt.total_seconds() / 60
+    if all_today:
+        return p[mins > 0].reset_index(drop=True)
+    lo, hi = (state.live_cfg(config).get("lineups_window_min") or [40, 105])
+    return p[(mins >= lo) & (mins <= hi) & p["lineup_checked_utc"].isna()].reset_index(drop=True)
+
+
+def reevaluate(pick: pd.Series, odds: dict, config: dict[str, Any], bankroll: float) -> dict[str, Any]:
+    """Nouvel état d'une proposition avec les dernières cotes (mêmes règles que ``today``)."""
+    mk = API_MARKET[pick["market"]]
+    books = odds.get(pick["match_id"], {}).get(mk, {})
+    idx = {"H": 0, "D": 1, "A": 2, "Over": 0, "Under": 1}[SEL_OUTCOMES[pick["selection"]][1]]
+    cand = {b: books[b][idx] for b in offered_books(config) if b in books}
+    if not cand:
+        return {"status": "annulée", "cancel_reason": "cote Winamax/Betclic disparue"}
+    best = max(cand, key=cand.get)
+    o = float(cand[best])
+    pc = fair_probs(books, exclude=best)
+    p_mkt = float(pc[idx]) if len(pc) else np.nan
+    p = float(pick["p_model"])
+    edge = p * o - 1.0
+    upd = {"bookmaker": best, "odds_current": o, "p_market": p_mkt, "edge": edge, "edge_market": o * p_mkt - 1.0,
+           "min_odds": min_acceptable_odds(p, p_mkt, config)}
+    pk = config["picks"]
+    one = pd.DataFrame([{"odds": o, "p_market": p_mkt}])
+    if edge <= float(pk.get("min_edge", 0.0)):
+        return upd | {"status": "annulée", "cancel_reason": f"edge {signed_pct(edge)} ≤ 0 à la cote {num(o)}"}
+    if o < float(pk["min_odds"]):
+        return upd | {"status": "annulée", "cancel_reason": f"cote {num(o)} < {num(float(pk['min_odds']))}"}
+    if not bool(clv_mask(one, config)[0]):
+        return upd | {"status": "annulée", "cancel_reason": f"filtre CLV KO (cote {num(o)} ≤ marché sans marge + "
+                                                            f"{100 * float(pk['clv_filter']['min_market_edge']):.0f} %)"}
+    s = min(float(pick["stake"]), stake_for(edge, o, bankroll, StakeRules.from_config(config)))
+    if s <= 0:
+        return upd | {"status": "annulée", "cancel_reason": "mise Kelly < 0,10 €"}
+    return upd | {"status": "mise à jour", "stake": s}
+
+
+def run_lineups(con, config: dict[str, Any], now: pd.Timestamp, *,
+                snapshot_fn: Callable[[str, list[str], int], SnapshotReport] | None,
+                lineup_fn: Callable[[pd.DataFrame], dict[int, tuple[bool, str]]] | None = None,
+                all_today: bool = False) -> tuple[pd.DataFrame, list[str]]:
+    """Cœur testable sans réseau. Renvoie (propositions après mise à jour, messages)."""
+    pend = pending(con, config, now, all_today)
+    if pend.empty:
+        return pend, ["Aucune proposition en attente dans la fenêtre : rien à faire (aucun appel d'API)."]
+    msgs: list[str] = []
+    if snapshot_fn is not None:
+        for lg, g in pend.groupby("league"):
+            mks = sorted({API_MARKET[m] for m in g["market"]})
+            st = budget.odds_status(con, config, now.to_pydatetime())
+            cost = budget.odds_cost_per_league(config, mks)
+            if st.remaining < cost:
+                msgs.append(f"{lg} : relecture refusée (budget : {cost} crédit(s), {st.remaining} restant(s)) ; "
+                            "dernière cote connue conservée")
+                continue
+            rep = snapshot_fn(lg, mks, st.remaining)
+            for k, why in rep.refused.items():
+                msgs.append(f"{k} : cotes non relues ({why})")
+    lineups = lineup_fn(pend) if lineup_fn else {}
+    rows = latest_odds(con, pend["match_id"].tolist())
+    odds = book_odds(rows) if not rows.empty else {}
+    bk = state.bankrolls(con, config)
+    bank = min(bk["real"], bk["fictive"])
+    for _, p in pend.iterrows():
+        upd = reevaluate(p, odds, config, bank)
+        known, txt = lineups.get(int(p["id"]), (False, AF_UNAVAILABLE))
+        upd["lineup"] = txt
+        upd["stage"] = "après compo" if known else "avant compo"
+        upd["lineup_checked_utc"] = state.utc_iso(now)
+        sub = rows[(rows["match_id"] == p["match_id"]) & (rows["bookmaker"] == upd.get("bookmaker", p["bookmaker"]))]
+        if not sub.empty:
+            upd["snapshot_utc"] = str(sub["snapshot_utc"].max())
+        state.update_pick(con, int(p["id"]), **upd)
+    state.log_run(con, "lineups", 0, f"{len(pend)} proposition(s) relue(s)")
+    ids = tuple(int(i) for i in pend["id"])
+    out = state.picks_df(con, f"id IN ({', '.join('?' * len(ids))})", ids)
+    return out, msgs
+
+
+def render(out: pd.DataFrame, msgs: list[str]) -> str:
+    from footpicks.picks.today import format_pick
+
+    lines = ["=== foot-picks — mise à jour avant les compos (aucun pari n'est placé par l'outil) ==="]
+    lines += [f"- {m}" for m in msgs]
+    for _, r in out.iterrows():
+        if r["status"] == "annulée":
+            lines.append(f"#{int(r['id'])} {r['home_team']} – {r['away_team']} : ANNULÉE ({r['cancel_reason']}). "
+                         "Ne pas miser.")
+        else:
+            lines += format_pick(r)
+            lines.append(f"    -> toujours valable : mise {eur(float(r['stake']))}, à confirmer avec `python -m footpicks confirm`")
+    return "\n".join(lines)
+
+
+def api_football_lineups(picks: pd.DataFrame) -> dict[int, tuple[bool, str]]:  # pragma: no cover - réseau
+    """Compos via API-Football (1 requête `fixtures?date=` + 1 par match), sans contourner le verrou."""
+    ok, txt = af_available()
+    if not ok:
+        return {int(i): (False, txt) for i in picks["id"]}
+    from footpicks.data import api_football as af
+
+    out: dict[int, tuple[bool, str]] = {}
+    try:
+        client = af.ApiFootballClient()
+        for day in sorted({str(k)[:10] for k in picks["kickoff_utc"]}):
+            af.fetch_day(client, day)
+        for _, p in picks.iterrows():
+            r = client.con.execute("SELECT fixture_id FROM af_fixtures WHERE match_id = ?", (p["match_id"],)).fetchone()
+            if not r:
+                out[int(p["id"])] = (False, "inconnue (match non trouvé sur API-Football)")
+                continue
+            af.fetch_lineups(client, [int(r[0])], ttl=600)
+            n = client.con.execute("SELECT n_lineup_players FROM af_fixtures WHERE fixture_id = ?", (r[0],)).fetchone()[0]
+            out[int(p["id"])] = ((n or 0) > 0, f"connue ({n} joueurs, API-Football)" if n else "pas encore publiée")
+    except Exception as exc:  # noqa: BLE001 - suspension, budget, réseau : mode dégradé
+        log.warning("API-Football : %s", type(exc).__name__)
+        for i in picks["id"]:
+            out.setdefault(int(i), (False, AF_UNAVAILABLE))
+    return out
+
+
+def lineups_cli(all_today: bool = False, offline: bool = False) -> int:  # pragma: no cover - réseau réel
+    from footpicks.config import load_config
+    from footpicks.data.odds_api import OddsApiClient
+    from footpicks.picks.odds import take_snapshot
+
+    config = load_config()
+    now = pd.Timestamp(datetime.now(UTC))
+    con = state.connect()
+    if pending(con, config, now, all_today).empty:
+        print("Aucune proposition en attente dans la fenêtre : rien à faire (aucun appel d'API).")
+        return 0
+    client = OddsApiClient(db_path=state.state_path(config))
+    client.con.close()
+    client.con = con
+
+    def snap(lg: str, markets: list[str], allowed: int) -> SnapshotReport:
+        if offline:
+            return SnapshotReport(refused={lg: "mode hors ligne"})
+        return take_snapshot(client, [lg], config, now, markets=markets, reuse_hours=0, max_calls=1,
+                             allowed_credits=allowed)
+
+    out, msgs = run_lineups(con, config, now, snapshot_fn=snap,
+                            lineup_fn=None if offline else api_football_lineups, all_today=all_today)
+    print(render(out, msgs))
+    return 0

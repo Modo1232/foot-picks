@@ -34,6 +34,19 @@ picks:
     # cote > 1 / p_marché_équitable × (1 + min_market_edge), en plus de edge modèle > min_edge.
     # 0,02 fixé a priori (= 2 × la CLV moyenne exigée au go/no-go), jamais réglé sur les résultats.
     min_market_edge: 0.02
+  prudent:                   # today --prudent : section INFORMATIVE (jamais « à miser » hors règles normales)
+    min_prob: 0.75
+  live:                      # étape 6 : mode live (python -m footpicks today | lineups | confirm | settle | report)
+    state_db: data/live/state.sqlite   # propositions, décisions, relevés, compteurs d'API (gitignoré)
+    model_version: v2
+    bookmakers_offered: [winamax_fr, betclic_fr]   # où l'utilisateur mise lui-même
+    # ≤ 10 bookmakers = 1 région : 2 crédits (h2h + totals) par championnat, comme la config odds_api
+    bookmakers: [winamax_fr, betclic_fr, pinnacle, unibet_fr, pmu_fr, netbet_fr, williamhill, marathonbet, betsson, sport888]
+    markets: [h2h, totals]
+    max_odds_calls_per_run: 5
+    snapshot_reuse_hours: 3            # un relevé plus récent est réutilisé (0 crédit)
+    lineups_reserve_per_day: 2         # crédits gardés par jour restant du mois pour lineups
+    lineups_window_min: [40, 105]      # minutes avant le coup d'envoi (lineups lancé toutes les heures)
 backtest:
   fr_margin: 0.065           # marge moyenne simulée Winamax/Betclic
   group_by: cutoff           # v2 : décisions et bankroll par relevé (info_cutoff) ; "date" = v1

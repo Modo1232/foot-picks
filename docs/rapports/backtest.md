@@ -97,3 +97,38 @@ refus, `--force` journalisé, HTML et résumé < 30 lignes.
   Bet365 99 sur 2 137. Le backtest v2 « FR simulée » aura donc presque 0 proposition : c'est attendu ; le filtre n'a de sens qu'en direct (vraies cotes Winamax/Betclic).
 - **Horloge** (`backtest.group_by: cutoff`) : une décision par relevé (`info_cutoff`, ven./mar. 12:00) avec tous les matchs de la fenêtre ; bankroll = paris dont
   `result_time` < relevé ; plafonds par relevé (donc ≤ 4 propositions/semaine) ; `group_by: date` reproduit la v1. Essais consignés dans `docs/essais/configurations.jsonl`.
+
+## v2 — résultats (30/11/2026 ; `PYTHONPATH=src python -m footpicks.backtest.v2 run` ; rapport `docs/backtest_v2.html`)
+**ARGENT RÉEL : NON. La v2 ne bat pas le marché.** 0 variante v2 significative après Holm (42 variantes) ; en pseudo-test, la CLV des
+propositions Bet365 v2 (mélange −1,0 % [−4,0 ; +2,0], sans marché +0,5 % [−2,0 ; +2,9]) est sous le seuil go/no-go de +1 %, IC95 contenant 0,
+et pas meilleure que le **filtre CLV seul, sans modèle** (+0,4 %, 157 sélections). Le modèle sans marché perd ≈ 20·10⁻³ de log loss contre Pinnacle partout.
+- Protocole : `predict_walk_forward(version="v1")` (mélange v1.1) contre `version="v2"` (`blend_` et `nomkt_`) sur les **mêmes match_id** (5 330 + 1 752),
+  règles v2 de config.yaml pour tous (rien réglé), cotes FR simulée / Bet365 réelle / repli moyenne, chaque période part de 100 €, IC par bootstrap des relevés.
+  Lancement unique journalisé (`backtest_v2` ×3, `holdout` ×1 pour 2526, + 2 lignes de diagnostic CLV) ; 2526 relue = **GRILLÉE** (`LECTURE_V2` dans `holdout_run.log`).
+
+| Log loss 1X2 (Brier) | Mélange v1 | Mélange v2 | Sans marché v2 | Pinnacle ouv. | Pinnacle clô. |
+|---|---|---|---|---|---|
+| Validation 2223 (1 826) | 0,9783 | 0,9786 (0,5826) | 0,9966 (0,5943) | 0,9775 (0,5818) | 0,9749 (0,5802) |
+| Pseudo-test 2324-2425 (3 504) | 0,9574 | 0,9570 (0,5686) | 0,9796 (0,5838) | 0,9593 (0,5700) | 0,9565 (0,5681) |
+| 2526 GRILLÉE (898 avec Pinnacle) | 0,9598 | 0,9603 (0,5714) | 0,9834 (0,5854) | 0,9628 (0,5725) | 0,9641 (0,5736) |
+O/U 2,5 pseudo-test : mélange v2 0,6671 = Pinnacle ouverture 0,6671 > clôture 0,6637 ; sans marché 0,6737. v1 et v2 (mélanges) sont indiscernables.
+
+| Bet365 réelle, simples | Validation 2223 | Pseudo-test 2324-2425 | 2526 GRILLÉE |
+|---|---|---|---|
+| Mélange v1 : n / ROI / CLV | 31 / −25,6 % / +0,2 % | 48 / −13,3 % / +0,2 % | 16 / +50,0 % / +5,1 % |
+| Mélange v2 : n / ROI [IC95] / CLV [IC95] | 28 / −15,1 % [−100 ; +110] / +2,5 % [−3,2 ; +8,4] | 69 / +6,9 % [−51 ; +70] / −1,0 % [−4,0 ; +2,0] | 18 / +76,0 % [−100 ; +261] / +3,3 % [−2,6 ; +10,3] |
+| Sans marché v2 | 39 / +89,1 % [−13 ; +196] / +2,2 % | 100 / −3,0 % [−47 ; +49] / +0,5 % | 44 / −33,0 % / −0,1 % |
+| Filtre CLV seul, sans modèle (CLV) | +1,5 % (65) | +0,4 % (157) | +1,8 % (74) |
+Bankrolls finales 84,5 € à 140 € ; pires séries 7 à 19 paris perdants ; mois rentables 20 à 67 % ; aucun STOP. 2526 août-déc : v2 7 paris ; janv-mai : 11 paris (GRILLÉE, bruit).
+- **Profil** : le filtre CLV ne laisse passer que des cotes Bet365 longues (cote moyenne 7 à 8, réussite 10-25 %) : ROI ±100 % au hasard.
+  Une CLV positive vient du filtre (Bet365 plus généreux que la moyenne sur quelques cotes), pas du modèle. Toutes sélections Bet365 : CLV ≈ −5,5 % (la marge).
+- **FR simulée** : 0 à 3 propositions pour les mélanges, 18-36 pour le sans marché (anomalies où Pinnacle ouverture ≫ moyenne) ; **repli moyenne : 0** partout (attendu).
+- **Combinés** (variante pré-enregistrée « activés + joint_ratio 0,775 ») : **0 combiné proposé** sur toutes les périodes → identique aux simples.
+- **Ventilation** (HTML) : par championnat et par marché (1X2 / DC / O/U) pour v1, v2, sans marché ; tous les sous-groupes ont < 40 paris.
+- **Absences (diagnostic, mis en évidence)** : matchs couverts de 2425 (1 752 ; 2223 : 0 %, 2324 : 78 %), surcouche ajustée sur 2324, relevé tardif
+  (cotes de clôture, décision par jour). Log loss 1X2 : sans abs_ 0,9635, **avec abs_ 0,9710 (pire)**, Pinnacle ouv. 0,9635 / clô. 0,9606.
+  Paris Bet365 clôture : 16 sans / 14 avec (ROI +33 % / +43 %, CLV +1,5 % / +0,7 %) : échantillon minuscule, aucune conclusion ; abs_ reste exclu.
+- **Tests multiples** : `count_trials()` = 110 lignes au total (dont 87 essais de sélection de modèle) ; Holm sur 42 variantes v2 (3 périodes × 2 modèles
+  × 3 sources × combinés oui/non + 6 absences) : 0 significative. Les sous-périodes de 2526 sont descriptives.
+- Tests : `tests/test_backtest_v2_compare.py` (5 : mêmes match_id v1/v2, étiquette GRILLÉE, règles, Holm v2 seulement, résumé/HTML) ;
+  `tests/test_backtest*.py` : 43 passés. Limites : pas de xG, pas de compos, absences sans date de publication, 2526 grillée, cotes FR simulées, API-Football suspendu.

@@ -100,3 +100,6 @@ RÉÉDITION 2026-11-29T19:21:25+00:00
   ARGENT RÉEL : NON (go/no-go = ≥150 propositions EN DIRECT, CLV moy. > +1 %, borne basse IC95 ROI > 0)
 NOTE 2026-11-29T19:21:55+00:00
   après RÉÉDITION, seul src/footpicks/backtest/run.py (summary_text, mise en forme) a changé : sha256 e87fda020d0b35f9bd84aa81f43c602330cbc1a3e90508b30f6ecbcfd3bfb587
+LECTURE_V2 2026-11-30T11:10:33+00:00
+  backtest v2 (python -m footpicks.backtest.v2 run) : 2526 relue, GRILLÉE : déjà ouverte en v1, n'est plus un test indépendant
+  aucun réglage ; probas predict_walk_forward v1/v2 en cache data/backtest/v2/probs_*_2526.pkl ; consigné dans docs/essais/configurations.jsonl (etape holdout, version v2)

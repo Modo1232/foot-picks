@@ -1,0 +1,132 @@
+"""Quotas d'API du mode live : calcul AVANT l'appel, refus en cas de dépassement.
+
+* The Odds API : ``odds_api.monthly_budget`` crédits par mois civil (UTC). Coût d'un appel =
+  marchés × régions ; ≤ 10 bookmakers nommés = 1 région. Un relevé ``today`` coûte donc
+  2 crédits (h2h + totals) par championnat qui joue ce jour-là ; ``lineups`` relit 1 marché par
+  championnat concerné (1 crédit). ``today`` garde une réserve pour les ``lineups`` des jours
+  restants du mois (``picks.live.lineups_reserve_per_day``).
+* API-Football : ``api_football.daily_budget`` requêtes par jour UTC (compteur ``api_usage``).
+
+``python -m footpicks budget [--check today|lineups|settle]`` affiche le calcul et sort avec le
+code 3 si la commande dépasserait le quota (utilisé par les tâches planifiées Windows et GitHub).
+"""
+from __future__ import annotations
+
+import calendar
+import math
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from footpicks.data import usage
+from footpicks.data.odds_api import request_cost
+from footpicks.picks.state import live_cfg
+
+EXIT_QUOTA = 3
+
+
+def days_left_in_month(now: datetime) -> int:
+    """Jours restants du mois civil UTC, aujourd'hui compris."""
+    last = calendar.monthrange(now.year, now.month)[1]
+    return last - now.day + 1
+
+
+def odds_cost_per_league(config: dict[str, Any], markets: list[str] | None = None) -> int:
+    lc = live_cfg(config)
+    return request_cost(markets or lc.get("markets", ["h2h", "totals"]), None,
+                        lc.get("bookmakers") or config["odds_api"].get("bookmakers"))
+
+
+@dataclass
+class OddsStatus:
+    used: int
+    budget: int
+    days_left: int
+    reserve: int
+
+    @property
+    def remaining(self) -> int:
+        return max(self.budget - self.used, 0)
+
+    @property
+    def available_for_today(self) -> int:
+        """Crédits utilisables par ``today`` sans entamer la réserve des ``lineups``."""
+        return max(self.remaining - self.reserve, 0)
+
+
+def odds_status(con: sqlite3.Connection, config: dict[str, Any], now: datetime | None = None) -> OddsStatus:
+    now = now or datetime.now(UTC)
+    used = usage.used_this_month(con, "odds_api", now)
+    budget = int(config["odds_api"].get("monthly_budget", 450))
+    dl = days_left_in_month(now)
+    reserve = int(live_cfg(config).get("lineups_reserve_per_day", 2)) * dl
+    return OddsStatus(used, budget, dl, reserve)
+
+
+def affordable_leagues(st: OddsStatus, n_wanted: int, cost_each: int, max_calls: int) -> int:
+    """Nombre de championnats dont ``today`` peut relever les cotes (budget, réserve, plafond d'appels)."""
+    if cost_each <= 0:
+        return min(n_wanted, max_calls)
+    return max(0, min(n_wanted, max_calls, st.available_for_today // cost_each))
+
+
+def af_status(con: sqlite3.Connection, config: dict[str, Any], now: datetime | None = None) -> tuple[int, int]:
+    used = usage.used_today(con, "api_football", now or datetime.now(UTC))
+    return used, int(config.get("api_football", {}).get("daily_budget", 90))
+
+
+def monthly_plan(config: dict[str, Any], days: int = 31) -> dict[str, Any]:
+    """Projection du coût mensuel au pire (tous les championnats jouent tous les jours)."""
+    lc = live_cfg(config)
+    n_leagues = len(config["leagues"])
+    per_league = odds_cost_per_league(config)
+    today = per_league * n_leagues
+    max_picks = int(config["picks"]["max_per_day"])
+    lineups = max_picks * odds_cost_per_league(config, ["h2h"])  # 1 marché relu par proposition, au pire
+    per_day = today + lineups
+    worst = per_day * days
+    budget = int(config["odds_api"].get("monthly_budget", 450))
+    af_per_day = 1 + max_picks + 1  # fixtures?date + 1 compo par proposition + résultats (settle)
+    return {
+        "per_league": per_league, "today_max": today, "lineups_max": lineups, "per_day_max": per_day,
+        "month_worst": worst, "budget": budget, "fits": worst <= budget,
+        "reserve_per_day": int(lc.get("lineups_reserve_per_day", 2)),
+        "af_per_day_max": af_per_day, "af_budget": int(config.get("api_football", {}).get("daily_budget", 90)),
+        "lines": [
+            f"today   : {n_leagues} championnats × {per_league} crédits (h2h + totals, ≤ 10 bookmakers = 1 région)"
+            f" = {today} crédits/jour au maximum",
+            f"lineups : {max_picks} propositions × 1 crédit (1 marché relu) = {lineups} crédits/jour au maximum",
+            "settle / report : 0 crédit (résultats football-data)",
+            f"pire cas : ({today} + {lineups}) × {days} jours = {worst} crédits/mois ; budget {budget} -> "
+            + ("OK" if worst <= budget else "DÉPASSEMENT : today réduit le nombre de championnats"),
+            f"API-Football : ≤ {af_per_day} requêtes/jour (compos + résultats) pour un budget de "
+            f"{int(config.get('api_football', {}).get('daily_budget', 90))}/jour",
+        ],
+    }
+
+
+def check(command: str, con: sqlite3.Connection, config: dict[str, Any],
+          now: datetime | None = None) -> tuple[bool, str]:
+    """Refuse (False) si la commande ne peut pas tenir dans le quota."""
+    st = odds_status(con, config, now)
+    head = f"The Odds API : {st.used}/{st.budget} crédits utilisés ce mois, {st.remaining} restants"
+    if command == "today":
+        cost = odds_cost_per_league(config)
+        if st.available_for_today < cost:
+            return False, (f"{head} ; réserve lineups {st.reserve} ({st.days_left} j) -> today REFUSÉ "
+                           f"(un championnat coûte {cost} crédits).")
+        n = affordable_leagues(st, len(config["leagues"]), cost, 10)
+        return True, f"{head} ; today peut relever {n} championnat(s) à {cost} crédits."
+    if command == "lineups":
+        cost = odds_cost_per_league(config, ["h2h"])
+        if st.remaining < cost:
+            return False, f"{head} -> lineups REFUSÉ (relecture = {cost} crédit)."
+        return True, f"{head} ; lineups : {cost} crédit par championnat relu."
+    if command in ("settle", "report", "confirm"):
+        return True, f"{head} ; {command} : 0 crédit."
+    raise ValueError(f"commande inconnue : {command}")
+
+
+def ceil_div(a: int, b: int) -> int:
+    return int(math.ceil(a / b)) if b else 0
