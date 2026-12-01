@@ -43,17 +43,18 @@ def test_workflow_secrets_quota_and_state():
     i_setup = next(i for i, n in enumerate(names) if "setup-python" in n)
     assert i_pending < i_setup  # la garde (attente, heure de Paris) passe avant toute installation
     assert "schedule_guard.py" in raw
-    for k in ("ODDS_API_KEY", "API_FOOTBALL_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+    for k in ("ODDS_API_KEY", "API_FOOTBALL_KEY", "SPORTMONKS_API_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
         assert f"secrets.{k}" in raw
     for line in raw.splitlines():
         if "secrets." in line and not line.strip().startswith("#"):
-            assert line.strip().startswith(("ODDS_API_KEY:", "API_FOOTBALL_KEY:", "TELEGRAM_BOT_TOKEN:",
-                                            "TELEGRAM_CHAT_ID:")), line
+            assert line.strip().startswith(("ODDS_API_KEY:", "API_FOOTBALL_KEY:", "SPORTMONKS_API_TOKEN:",
+                                            "TELEGRAM_BOT_TOKEN:", "TELEGRAM_CHAT_ID:")), line
     assert "echo $ODDS" not in raw and "echo ${{ secrets" not in raw and "echo $TELEGRAM" not in raw
     assert "budget --check" in raw and "footpicks-state" in raw
     assert wf["concurrency"]["group"] == "footpicks-state"
     opts = wf[True]["workflow_dispatch"]["inputs"]["command"]["options"]
-    assert {"telegram-test", "telegram-whoami", "today", "poll-lineups", "settle", "report"} <= set(opts)
+    assert {"telegram-test", "telegram-whoami", "today", "poll-lineups", "settle", "report", "sportmonks-test"} <= set(opts)
+    assert "python -m footpicks sportmonks test" in raw and "echo $SPORTMONKS" not in raw
     assert "--telegram" in raw and "upload-artifact" in raw
 
 

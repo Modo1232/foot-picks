@@ -34,6 +34,16 @@ def test_detects_key_in_url_query():
         assert cs.scan_text(txt), txt
 
 
+def test_detects_sportmonks_api_token():
+    """Sportmonks : ``api_token=`` dans une URL (valeur FACTICE) et SPORTMONKS_API_TOKEN=… sont détectés."""
+    for txt in (f"https://api.sportmonks.com/v3/football/leagues?api_token={FAKE}\n",
+                f"curl '/v3/football/fixtures?include=lineups&api_token={FAKE}'\n",
+                f"SPORTMONKS_API_TOKEN={FAKE}\n"):
+        assert cs.scan_text(txt), txt
+    assert cs.scan_text("u = '/x?api_token=***'\n") == []
+    assert cs.scan_text("SPORTMONKS_API_TOKEN=\nSPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}\n") == []
+
+
 def test_url_key_needs_16_alnum_chars():
     assert cs.scan_text("u = '/x?apiKey=short123'\n") == []
     assert cs.scan_text("monkey=fake0fake1fake2fake3\n") == []  # « key » doit être un mot entier

@@ -248,6 +248,24 @@ def test_lineups_message():
     assert M.lineups_message(pd.DataFrame(), GNG) is None
 
 
+def test_lineups_message_source_and_key_absent():
+    absent = "connue (Sportmonks) · titulaires habituels absents : Lens : Openda ; Lyon : Lacazette (remplaçant)"
+    df = pd.DataFrame([pick_row(status="mise à jour", odds_current=2.35, stage="après compo", lineup=absent),
+                       pick_row(id=13, home="Nice", away="Brest", status="mise à jour", odds_current=2.10,
+                                stage="après compo", lineup="connue (Sportmonks) · compo officielle publiée"),
+                       pick_row(id=14, home="Lille", away="Metz", stage="avant compo",
+                                lineup="inconnue (Sportmonks : ligue hors offre ou jeton absent ; API-Football indisponible)")])
+    m = M.lineups_message(df, GNG)
+    assert "compo connue (Sportmonks) · titulaires habituels absents : Lens : Openda ; Lyon : Lacazette (remplaçant)" in m
+    assert m.count(M.KEY_ABSENT_WARNING) == 1  # seulement pour #12
+    assert "⚠️ titulaire(s) clé(s) absent(s) : vérifie avant de miser" in m
+    assert "compo connue (Sportmonks) · compo officielle publiée" in m and "compo inconnue" in m
+    blk = M.pick_block(pick_row(stage="après compo", lineup=absent))
+    assert "👥 Compo : connue (Sportmonks)" in blk and M.KEY_ABSENT_WARNING in blk
+    assert M.KEY_ABSENT_WARNING not in M.pick_block(pick_row())
+    assert "Compo : pas encore publiée (Sportmonks)" in M.pick_block(pick_row(lineup="pas encore publiée (Sportmonks)"))
+
+
 def test_settle_message():
     df = pd.DataFrame([pick_row(result="gagné", profit_fictive=2.8, clv=0.031),
                        pick_row(id=13, home="Nice", away="Brest", result="perdu", profit_fictive=-2.0, clv=np.nan)])

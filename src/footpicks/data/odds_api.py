@@ -228,7 +228,9 @@ def resolve_names(names: Iterable[str], league: str, candidates: list[str], alia
     """
     frozen = read_aliases(aliases_csv)
     by_src = {(a.league, a.source_name): a for a in frozen if a.source == source}
-    other = {(a.league, a.source_name): a for a in frozen if a.source in ("api_football", "understat")}
+    # API-Football (relu à la main) prime sur Understat (jamais vérifié) pour un même nom
+    other = {(a.league, a.source_name): a for a in frozen if a.source == "understat"}
+    other |= {(a.league, a.source_name): a for a in frozen if a.source == "api_football"}
     verified = verified_map(frozen)
     norm = {normalize(c): c for c in candidates}
     out: dict[str, str] = {}
@@ -269,8 +271,8 @@ def resolve_names(names: Iterable[str], league: str, candidates: list[str], alia
                 unresolved.append(n)
     if new:
         for a in new.values():
-            log.warning("alias odds_api proposé (%s, à vérifier : python -m footpicks aliases --review) : "
-                        "%s %r -> %r [%s]", "vérifié par API-Football" if a.verified else "NON utilisé pour une "
+            log.warning("alias %s proposé (%s, à vérifier : python -m footpicks aliases --review) : "
+                        "%s %r -> %r [%s]", source, "vérifié par API-Football" if a.verified else "NON utilisé pour une "
                         "proposition tant qu'il n'est pas vérifié", league, a.source_name, a.canonical, a.method)
         write_aliases(frozen + list(new.values()), aliases_csv)
     if unresolved:

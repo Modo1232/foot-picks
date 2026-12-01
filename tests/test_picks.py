@@ -302,6 +302,41 @@ def test_lineups_cancels_on_clv_filter(con, cfg):
     assert r["status"] == "annulée" and "CLV" in r["cancel_reason"]
 
 
+ABSENT_TXT = "connue (Sportmonks) · titulaires habituels absents : Lens : Openda, Thauvin (remplaçant)"
+
+
+def test_lineups_key_absent_warns_without_changing_probas(con, cfg):
+    pid = _one_pick(con, cfg)
+    before = state.picks_df(con).set_index("id").loc[pid]
+    later = pd.Timestamp("2026-11-30T15:05:00Z")
+    out, msgs = lineups.run_lineups(con, cfg, later, snapshot_fn=None,
+                                    lineup_fn=lambda p: {int(i): (True, ABSENT_TXT, ["Openda", "Thauvin (remplaçant)"])
+                                                         for i in p["id"]})
+    r = out.set_index("id").loc[pid]
+    assert r["status"] == "mise à jour" and r["stage"] == "après compo" and r["lineup"] == ABSENT_TXT
+    assert r["p_model"] == before["p_model"]  # la compo ne change PAS les probas du modèle
+    assert any(lineups.KEY_ABSENT_WARNING in m and "Openda" in m for m in msgs)
+    assert "Sportmonks" in lineups.render(out, msgs)
+
+
+def test_lineups_cancel_if_key_absent_option(con, cfg):
+    pid = _one_pick(con, cfg)
+    cfg["lineups"]["cancel_if_key_absent"] = True
+    out, _ = lineups.run_lineups(con, cfg, pd.Timestamp("2026-11-30T15:05:00Z"), snapshot_fn=None,
+                                 lineup_fn=lambda p: {int(i): (True, ABSENT_TXT, ["Openda"]) for i in p["id"]})
+    r = out.set_index("id").loc[pid]
+    assert r["status"] == "annulée" and "titulaire(s) clé(s) absent(s) : Openda" in r["cancel_reason"]
+
+
+def test_lineups_no_source_is_unknown(con, cfg):
+    pid = _one_pick(con, cfg)
+    out, _ = lineups.run_lineups(
+        con, cfg, pd.Timestamp("2026-11-30T15:05:00Z"), snapshot_fn=None,
+        lineup_fn=lambda p: lineups.combined_lineups(p, cfg, sportmonks_fn=lambda q: {}, af_fn=None))
+    r = out.set_index("id").loc[pid]
+    assert r["stage"] == "avant compo" and r["lineup"].startswith("inconnue")
+
+
 # ----------------------------------------------------------------------------- confirm
 def test_confirm_cancels_on_low_edge_or_odds(con, cfg):
     pid = _one_pick(con, cfg)

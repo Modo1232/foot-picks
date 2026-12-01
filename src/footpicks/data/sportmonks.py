@@ -545,6 +545,7 @@ def lineup_report(con: sqlite3.Connection, f: dict, pick: dict[str, Any] | None 
     if len(starters) < 2:
         return LineupInfo(False, "pas encore publiée (Sportmonks)")
     bench = {p["player_id"] for p in f["lineup"] if not p["starter"]}
+    names = {p["player_id"]: p["player_name"] for p in f["lineup"] if p.get("player_name")}  # nom le plus récent
     parts, absent, any_history = [], [], False
     for side in ("home", "away"):
         tid = f.get(f"{side}_id")
@@ -555,7 +556,8 @@ def lineup_report(con: sqlite3.Connection, f: dict, pick: dict[str, Any] | None 
         if usual is None:
             continue
         any_history = True
-        miss = [f"{n} (remplaçant)" if pid in bench else n for pid, n in usual if pid not in starters]
+        miss = [f"{names.get(pid, n)} (remplaçant)" if pid in bench else names.get(pid, n)
+                for pid, n in usual if pid not in starters]
         if miss:
             team = (pick or {}).get(f"{side}_team") or f.get(f"{side}_name")
             parts.append(f"{team} : {', '.join(miss[:5])}")
