@@ -52,6 +52,7 @@ git config core.hooksPath .githooks   # active le hook anti-clés
 python -m footpicks.data.build   # construit la base (football-data)
 python -m footpicks today        # relevé des cotes + 0 à 2 propositions
 python -m footpicks lineups      # 40-105 min avant le match : relit les cotes/compos, met à jour ou annule
+python -m footpicks observe      # mode Observation : prédictions du jour, NE PAS MISER ; bilan ✅/❌ et cumul dans settle (docs/TELEGRAM.md §12)
 python -m footpicks confirm      # saisir la cote réellement affichée et ta décision (annule si edge < 0 ou cote < 1,50)
 python -m footpicks settle       # résultats, bankroll, CLV
 python -m footpicks report       # rapport HTML mensuel + go/no-go

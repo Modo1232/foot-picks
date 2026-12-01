@@ -136,7 +136,7 @@ def run_observe(con: sqlite3.Connection, config: dict[str, Any], day: str, now: 
     ``predict_fn(upcoming)`` renvoie les probas (colonnes ``blend_p_h`` …)."""
     res = ObserveResult(day=day, rows=pd.DataFrame())
     fxd = fixtures_on(fixtures_today, day) if fixtures_today is not None else pd.DataFrame()
-    rows, _ = snapshot_rows_on(con, day, now, calendar, aliases_csv)
+    rows, dropped = snapshot_rows_on(con, day, now, calendar, aliases_csv)
     leagues = sorted(set(fxd.get("league", pd.Series(dtype=str))) | set(rows.get("league", pd.Series(dtype=str))))
 
     # (1) relevé The Odds API seulement si nécessaire
@@ -153,19 +153,21 @@ def run_observe(con: sqlite3.Connection, config: dict[str, Any], day: str, now: 
         if snapshot_fn is None:
             res.fallback_fixtures = True
             res.messages.append(f"aucun relevé de moins de {reuse_hours:g} h pour {', '.join(stale)} : "
-                                "cotes de fixtures.csv (0 crédit)")
+                                "dernier relevé en base s'il existe, sinon cotes de fixtures.csv (0 crédit)")
         elif st.available_for_today < cost:
             res.fallback_fixtures = True
             res.messages.append(f"budget The Odds API ({st.used}/{st.budget}, réserve lineups {st.reserve}) : "
-                                "aucun relevé, cotes de fixtures.csv (0 crédit)")
+                                "aucun nouveau relevé, dernier relevé en base s'il existe, sinon cotes de fixtures.csv (0 crédit)")
         else:
             res.snapshot = snapshot_fn(stale, st.available_for_today)
             res.refreshed = sorted(res.snapshot.called)
             for lg, why in (res.snapshot.refused or {}).items():
                 res.fallback_fixtures = True
-                res.messages.append(f"cotes {lg} non relevées ({why}) : cotes de fixtures.csv")
-            rows, _ = snapshot_rows_on(con, day, now, calendar, aliases_csv)
+                res.messages.append(f"cotes {lg} non relevées ({why}) : dernier relevé en base s'il existe, sinon cotes de fixtures.csv (0 crédit)")
+            rows, dropped = snapshot_rows_on(con, day, now, calendar, aliases_csv)
 
+    for d in dropped:  # appariement non sûr (objection 18) : relevé ignoré, comme pour today
+        res.messages.append(f"relevé écarté pour {d['match_id']} : {d['raison']}")
     # (2) liste des matchs : relevés (heure exacte) puis fixtures.csv
     matches: dict[str, dict[str, Any]] = {}
     if not rows.empty:
@@ -342,12 +344,12 @@ def cumulative_lines(cum: dict[str, Any]) -> list[str]:
              f"favori du marché juste {cum['market_ok']}/{cum['n_market']}"]
     if cum["n_ll"]:
         better = "modèle" if cum["ll_model"] < cum["ll_market"] else "marché"
-        lines.append(f"Log loss moyenne sur {cum['n_ll']} matchs : modèle {num(cum['ll_model'], 3)} · marché "
+        lines.append(f"Log loss moyenne sur {cum['n_ll']} match(s) : modèle {num(cum['ll_model'], 3)} · marché "
                      f"{num(cum['ll_market'], 3)} (plus bas = mieux ; avantage {better})")
     else:
         lines.append(f"Log loss moyenne du modèle : {num(cum['ll_model_all'], 3)} (marché n/d)")
     if cum["small"]:
-        lines.append(f"{SMALL_SAMPLE.capitalize()} ({n} matchs < {MIN_SAMPLE}).")
+        lines.append(f"{SMALL_SAMPLE.capitalize()} ({n} match(s) < {MIN_SAMPLE}).")
     return lines
 
 

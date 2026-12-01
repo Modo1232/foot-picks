@@ -126,6 +126,7 @@ l'exécution (onglet Actions → l'exécution → **Artifacts**).
 | `/passe [id]` | tu ne mises pas |
 | `/statut` | propositions en cours, bankroll, crédits d'API restants |
 | `/aide` | la liste des commandes |
+| `/observation` | cumul du mode Observation (section 12) : favori du modèle juste X/Y, log loss modèle contre marché |
 
 Une seule décision par proposition (pas de doublon) ; un message n'est jamais traité deux fois (offset
 `getUpdates` gardé dans `state.sqlite`, sur la branche `footpicks-state`). Les messages venant d'une autre
@@ -180,6 +181,7 @@ passer que la bonne, une seule fois :
 | réponses + lineups | chaque heure à :17, de 11:17 à 23:17 | `17 9-22 * * *` |
 | settle | ≈ 23:35 | `35 21,22 * * *` |
 | report | le 1er du mois, 08:07 (hiver) / 09:07 (été) | `7 7 1 * *` |
+| observe (mode Observation) | chaque jour 12:15, sauf mardi/vendredi (lancé avec today à 13:05) | `15 10,11 * * *` |
 
 Pourquoi 13:05 et pas 12:05 : le modèle relève ses cotes « d'ouverture » à **12:00 heure de Londres**,
 soit **13:00 à Paris** toute l'année ; 12:05 à Paris tomberait **avant** ce relevé.
@@ -235,6 +237,55 @@ API-Football s'il n'est pas suspendu ; sinon « compo : inconnue ». Le message 
 - Un nom d'équipe Sportmonks différent du nôtre n'est utilisé qu'après relecture :
   `python -m footpicks aliases --review`, puis `--verify LIGUE "NOM" --source sportmonks`. En attendant, la compo
   vient d'API-Football ou reste « inconnue ».
+
+## 12. Mode Observation (ne pas miser)
+
+Tu ne veux pas miser, juste voir chaque jour ce que prédit le modèle, puis savoir le soir s'il avait raison.
+C'est le **mode Observation** : `python -m footpicks observe [--date AAAA-MM-JJ] [--telegram] [--offline]`.
+Ce ne sont **pas** des propositions : aucune mise, aucun montant, rien à faire dans l'app.
+
+**Vers 12:15 chaque jour** (mardi et vendredi : juste après les propositions de 13:05) :
+
+```
+👀 OBSERVATION — ne pas miser
+📅 sam. 05/12 · modèle v2 figé · marché = consensus sans marge (power)
+• Lens – Lyon 21:00 · modèle 1 48 % / N 27 % / 2 25 % · marché 45/28/27 · favori : Lens (écart +3 pts)
+• Nice – Brest 17:00 · modèle 1 45 % / N 30 % / 2 25 % · marché 27/28/45 · favori : Nice (écart +18 pts) (proposition #12 envoyée séparément)
+Cotes du marché : The Odds API
+```
+
+- **modèle** : probas 1/N/2 du modèle live figé (v2) ; **favori** = l'issue la plus probable pour le modèle.
+- **marché** : probas équitables du consensus des bookmakers relevés (Winamax et Betclic compris s'ils sont
+  relevés), sans marge (dévigoration « power ») ; à défaut, la moyenne des cotes de `fixtures.csv`
+  (football-data, gratuite). **écart** = modèle − marché sur le favori du modèle, en points.
+- S'il n'y a aucun match : « Pas de match aujourd'hui dans les 5 championnats ».
+- Chaque match est enregistré **une seule fois par jour** (table `observations`, clé unique jour + match).
+
+**Vers 23:35**, avec le bilan des propositions :
+
+```
+📋 BILAN OBSERVATION (aucune mise)
+✅ Lens 2-1 Lyon · favori du modèle : Lens
+❌ Nice 0-1 Brest · favori du modèle : Nice
+⏳ Milan – Parma : résultat pas encore publié (en attente)
+
+Cumul depuis le début : favori du modèle juste 31/58 (53 %) — favori du marché juste 33/58
+Log loss moyenne sur 58 match(s) : modèle 0,998 · marché 0,981 (plus bas = mieux ; avantage marché)
+Échantillon trop petit pour conclure (58 match(s) < 100).
+```
+
+Résultats : CSV football-data de la saison (gratuit), API-Football en secours s'il est disponible. Un résultat
+pas encore publié reste **en attente** et est réglé le lendemain (au bout de 4 jours sans résultat, match
+reporté : retiré du cumul). Sportmonks ne fournit pas encore les scores à l'outil (compos seulement).
+Envoie `/observation` au bot pour recevoir le cumul à tout moment.
+
+**Crédits The Odds API** : `observe` réutilise les relevés du jour déjà en base (mardi/vendredi : celui de
+`today`, 0 crédit). Il ne refait un relevé (h2h, 1 crédit par championnat) que si aucun relevé n'a moins de 6 h,
+et seulement pour les championnats qui jouent ce jour-là, dans la limite du budget (réserve `lineups`
+gardée). Sinon il prend les cotes gratuites de `fixtures.csv`. Au pire 5 crédits × 22 jours = 110 par mois ;
+avec `today` et `lineups` (63) : **≤ 173 crédits/mois** pour un budget de 450 (`python -m footpicks budget`).
+Un taux de « favori juste » élevé ne veut pas dire qu'on gagnerait de l'argent : le marché fait déjà ce pari,
+avec une marge.
 
 ⚠️ Les paris sportifs comportent un risque réel de perte ; cet outil ne démontre **aucun** avantage
 (**ARGENT RÉEL : NON** tant que les critères go/no-go ne sont pas remplis). Mise uniquement sur un site agréé

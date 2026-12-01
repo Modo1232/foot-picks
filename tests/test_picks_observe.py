@@ -212,7 +212,7 @@ def test_settle_check_and_cross_and_pending(con, cfg):
     assert "❌ Nice 0-1 Brest" in txt2
     assert cum["n"] == 2 and cum["model_ok"] == 1 and cum["market_ok"] == 2 and cum["n_market"] == 2
     assert "favori du modèle juste 1/2 (50 %) — favori du marché juste 2/2" in txt2
-    assert "Échantillon trop petit pour conclure" in txt2 and "Log loss moyenne sur 2 matchs" in txt2
+    assert "Échantillon trop petit pour conclure" in txt2 and "Log loss moyenne sur 2 match(s)" in txt2
     ll = observe.observations_df(con)
     assert abs(ll.iloc[0]["ll_model"] + np.log(0.48)) < 1e-9
 
