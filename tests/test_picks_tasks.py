@@ -36,7 +36,7 @@ def test_workflow_secrets_quota_and_state():
     raw = WF.read_text(encoding="utf-8")
     wf = yaml.safe_load(raw)
     crons = [c["cron"] for c in wf[True]["schedule"]]
-    assert crons == ["5 11,12 * * 2,5", "17 9-22 * * *", "35 21,22 * * *", "7 7 1 * *"]
+    assert crons == ["5 11,12 * * 2,5", "17 9-22 * * *", "35 21,22 * * *", "7 7 1 * *", "15 10,11 * * *"]
     steps = wf["jobs"]["run"]["steps"]
     names = [s.get("name", s.get("uses", "")) for s in steps]
     i_pending = next(i for i, n in enumerate(names) if "attente" in n)

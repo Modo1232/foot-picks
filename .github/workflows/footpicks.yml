@@ -16,11 +16,17 @@
 #   settle       vers 23:35 à Paris : "35 21,22 * * *" (21:35 UTC l'été, 22:35 UTC l'hiver) ; sortie
 #                immédiate s'il n'y a rien à régler.
 #   report       le 1er du mois, 08:07 (hiver) / 09:07 (été) à Paris : "7 7 1 * *" ; HTML en artefact.
+#   observe      mode Observation (NE PAS MISER) : chaque jour vers 12:15 à Paris : "15 10,11 * * *" (10:15 UTC
+#                l'été, 11:15 UTC l'hiver) ; le mardi et le vendredi, il est lancé dans la tâche today de 13:05
+#                (après les propositions). Le bilan d'observation part avec settle vers 23:35.
 # GitHub peut retarder une tâche planifiée de quelques minutes à une heure en cas de forte charge.
 #
 # Coût The Odds API (budget 450/mois) : today ≤ 5 crédits (1 par championnat qui joue, h2h) × 9 relevés
 # au plus par mois (mardis + vendredis) = 45 ; lineups ≤ 2 crédits par relevé × 9 = 18 ; settle, report,
 # Telegram : 0. Total ≤ 63 crédits/mois (+ lancements manuels). `budget --check` refuse tout dépassement.
+# observe : relevés du jour réutilisés s'ils ont < 6 h (mardi/vendredi : celui de today, 0 crédit) ; sinon h2h
+# des seuls championnats qui jouent ce jour-là, ≤ 5 crédits × 22 jours = 110 ; sans crédit disponible, cotes
+# fixtures.csv (0). Total avec observe ≤ 63 + 110 = 173 crédits/mois ≤ 450 (`python -m footpicks budget`).
 # Minutes GitHub Actions (arrondi à la minute SUPÉRIEURE par job) : ≈ 430 exécutions horaires d'1 min
 # + ≈ 60 exécutions de settle d'1 min + travail réel (today ≈ 9 × 6 min, lineups ≈ 70 × 3 min,
 # settle ≈ 20 × 3 min, report 5 min) ≈ 830 min/mois. Dépôt PUBLIC : gratuit (runners standard). Dépôt
@@ -44,12 +50,14 @@ on:
     - cron: "17 9-22 * * *"
     - cron: "35 21,22 * * *"
     - cron: "7 7 1 * *"
+    - cron: "15 10,11 * * *"
   workflow_dispatch:
     inputs:
       command:
         description: "Commande à lancer"
         type: choice
         options: [today, poll-lineups, lineups, settle, report, telegram-test, telegram-whoami, telegram-poll,
+                  observe,
                   sportmonks-test]
         default: telegram-test
 
@@ -80,6 +88,7 @@ jobs:
             "17 9-22 * * *")   c=poll-lineups ;;
             "35 21,22 * * *")  c=settle ;;
             "7 7 1 * *")       c=report ;;
+            "15 10,11 * * *")  c=observe ;;
             *)                 c="${{ inputs.command }}" ;;
           esac
           echo "name=$c" >> "$GITHUB_OUTPUT"
@@ -189,8 +198,11 @@ jobs:
             telegram-test)   step python -m footpicks telegram test ;;
             telegram-whoami) step python -m footpicks telegram whoami ;;
             telegram-poll)   step python -m footpicks telegram poll ;;
+            observe)         step python -m footpicks observe --telegram ;;
             sportmonks-test) step python -m footpicks sportmonks test --telegram ;;
           esac
+          # mode Observation (ne pas miser) : dans le même run que today, après les propositions
+          if [ "${{ steps.cmd.outputs.name }}" = "today" ]; then step python -m footpicks observe --telegram; fi
           exit $worst
 
       - name: Rapport HTML en artefact
