@@ -49,22 +49,22 @@ odds_api,EPL,Manchester United,Man United,other_source,1
 odds_api,EPL,Newcastle United,Newcastle,other_source,1
 odds_api,EPL,Nottingham Forest,Nott'm Forest,other_source,1
 odds_api,EPL,Tottenham Hotspur,Tottenham,fuzzy,1
-odds_api,LIGA,Alavés,Alaves,normalized,0
-odds_api,LIGA,Athletic Bilbao,Ath Bilbao,normalized,0
-odds_api,LIGA,Atlético Madrid,Ath Madrid,normalized,0
-odds_api,LIGA,CA Osasuna,Osasuna,normalized,0
-odds_api,LIGA,Celta Vigo,Celta,other_source,0
-odds_api,LIGA,Deportivo La Coruña,La Coruna,tokens,0
-odds_api,LIGA,Elche CF,Elche,normalized,0
-odds_api,LIGA,Espanyol,Espanol,other_source,0
-odds_api,LIGA,Málaga,Malaga,normalized,0
-odds_api,LIGA,Rayo Vallecano,Vallecano,other_source,0
-odds_api,LIGA,Real Betis,Betis,other_source,0
-odds_api,LIGA,Real Racing Club de Santander,Santander,tokens,0
-odds_api,LIGA,Real Sociedad,Sociedad,other_source,0
-odds_api,SA,AC Milan,Milan,other_source,0
-odds_api,SA,AS Roma,Roma,other_source,0
-odds_api,SA,Atalanta BC,Atalanta,normalized,0
+odds_api,LIGA,Alavés,Alaves,normalized+humain,1
+odds_api,LIGA,Athletic Bilbao,Ath Bilbao,normalized+humain,1
+odds_api,LIGA,Atlético Madrid,Ath Madrid,normalized+humain,1
+odds_api,LIGA,CA Osasuna,Osasuna,normalized+humain,1
+odds_api,LIGA,Celta Vigo,Celta,other_source+humain,1
+odds_api,LIGA,Deportivo La Coruña,La Coruna,tokens+humain,1
+odds_api,LIGA,Elche CF,Elche,normalized+humain,1
+odds_api,LIGA,Espanyol,Espanol,other_source+humain,1
+odds_api,LIGA,Málaga,Malaga,normalized+humain,1
+odds_api,LIGA,Rayo Vallecano,Vallecano,other_source+humain,1
+odds_api,LIGA,Real Betis,Betis,other_source+humain,1
+odds_api,LIGA,Real Racing Club de Santander,Santander,tokens+humain,1
+odds_api,LIGA,Real Sociedad,Sociedad,other_source+humain,1
+odds_api,SA,AC Milan,Milan,other_source+humain,1
+odds_api,SA,AS Roma,Roma,other_source+humain,1
+odds_api,SA,Atalanta BC,Atalanta,normalized+humain,1
 odds_api,SA,Inter Milan,Inter,manual,1
 understat,BUN,Arminia Bielefeld,Bielefeld,manual,0
 understat,BUN,Bayer Leverkusen,Leverkusen,manual,0
