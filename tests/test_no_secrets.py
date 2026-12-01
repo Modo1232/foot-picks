@@ -85,3 +85,28 @@ def test_ignores_code_assignments():
 def test_ignores_variable_name_references():
     assert cs.scan_text('KEY_NAME = "API_FOOTBALL_KEY"\n') == []
     assert cs.scan_text("ODDS_API_KEY=fake0fake1fake2\n") != []  # check-secrets: ignore
+
+
+# --------------------------------------------------------------------------- jeton Telegram (valeur FACTICE évidente)
+FAKE_TG = "123456789" + ":" + "FAKEfake" * 4 + "FAK"   # 9 chiffres : 35 caractères factices
+
+
+def test_detects_telegram_token_alone_and_in_url():
+    for txt in (f"jeton = '{FAKE_TG}'\n", f"https://api.telegram.org/bot{FAKE_TG}/sendMessage\n",
+                f"TELEGRAM_BOT_TOKEN={FAKE_TG}\n", f"curl https://api.telegram.org/bot{FAKE_TG}/getUpdates"):
+        hits = cs.scan_text(txt)
+        assert hits and any(n == "TELEGRAM_BOT_TOKEN" for n, _v in hits), txt
+
+
+def test_telegram_token_not_false_positive():
+    assert cs.scan_text("TELEGRAM_BOT_TOKEN=\nTELEGRAM_CHAT_ID=\n") == []
+    assert cs.scan_text("TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}\n") == []
+    assert cs.scan_text("heure 20261201:" + "x" * 10 + "\n") == []          # trop court
+    assert cs.scan_text("https://api.telegram.org/bot***/sendMessage\n") == []  # jeton masqué
+
+
+def test_telegram_token_value_never_printed(tmp_path):
+    f = tmp_path / "fuite.py"
+    f.write_text(f'URL = "https://api.telegram.org/bot{FAKE_TG}/sendMessage"\n', encoding="utf-8")
+    found = cs.scan([f], root=tmp_path)
+    assert found and "FAKE" not in repr(found) and "123456789" not in repr(found)

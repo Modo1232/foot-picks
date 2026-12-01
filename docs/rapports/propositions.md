@@ -104,3 +104,21 @@ pour le filtre CLV (consensus SANS le bookmaker proposé), `lineups` et la CLV d
   le sont pas, les matchs concernés sont écartés (sauf si le même nom est vérifié côté API-Football : Celta, Espanyol, Rayo,
   Betis, Sociedad, AC Milan, AS Roma passent). Relire : `python -m footpicks aliases --review`, puis `--verify LIGA "Alavés"` etc.
 - Hors périmètre ici : `budget --check settle` ne contrôle toujours pas le quota API-Football (objection 25, 3e point).
+
+## Notifications Telegram et automatisation (01/12/2026)
+L'outil ENVOIE les propositions sur Telegram ; il ne place jamais de pari. Guide utilisateur : `docs/TELEGRAM.md`.
+- `src/footpicks/notify/telegram.py` : client `requests` (sendMessage HTML échappé, découpe > 4 096 caractères sans couper
+  une balise, réessais avec temporisation, `retry_after` sur 429, repli texte brut si le HTML est refusé). Jeton jamais
+  divulgué : filtre `bot<chiffres>:<...>` -> `bot***` (aussi dans `secrets.redact`), exceptions `requests` réécrites sans
+  l'URL et sans chaînage, aucune réponse mise en cache. Activation : `notify.telegram.enabled` ou `--telegram/--no-telegram`.
+- `notify/messages.py` : today (une proposition par message, consigne « Vérifie la cote… /pris <cote> 12 ou /passe 12 »,
+  ou « Aucun pari aujourd'hui »), lineups (✅ / ❌ ANNULÉ), settle, report, STOP, mode prudent informatif ; pied
+  « ARGENT RÉEL : NON (n/150 suivies, CLV moyenne x %) » + rappel ANJ.
+- `notify/replies.py` + `python -m footpicks telegram poll|test|whoami` : `/pris <cote> [id] [mise]` (logique de
+  `confirm`, avec `cancel_on_clv=True` : filtre CLV KO = ANNULÉ), `/passe`, `/statut`, `/aide` ; seul `TELEGRAM_CHAT_ID`
+  est écouté ; offset `getUpdates` et messages traités dans `state.sqlite` (`telegram_state`, `telegram_updates`) ;
+  409 (webhook) : message clair, le webhook n'est jamais supprimé.
+- Workflow : cron doublés en UTC + `scripts/schedule_guard.py` (zoneinfo Europe/Paris, stdlib) : today mardi/vendredi
+  13:05 à Paris (= 12:05 à Londres, après le relevé `info_cutoff` ; 12:05 à Paris serait AVANT), poll + lineups à :17 de
+  11 h à 23 h (sortie immédiate sans proposition en attente ni message), settle ≈ 23:35, report le 1er (HTML en artefact).
+  Coût : ≤ 63 crédits The Odds API/mois ; ≈ 830 min Actions/mois (public : gratuit ; privé : 2 000 min incluses).

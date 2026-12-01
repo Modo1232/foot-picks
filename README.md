@@ -56,14 +56,22 @@ python -m footpicks confirm      # saisir la cote réellement affichée et ta d�
 python -m footpicks settle       # résultats, bankroll, CLV
 python -m footpicks report       # rapport HTML mensuel + go/no-go
 python -m footpicks budget       # crédits/quota restants
+python -m footpicks telegram test   # message de test sur Telegram (poll : lit /pris, /passe, /statut, /aide)
 ```
-**Automatisation** : voir [`scripts/windows/INSTALL_WINDOWS.md`](scripts/windows/INSTALL_WINDOWS.md) pour le Planificateur de tâches Windows, ou [`.github/workflows/footpicks.yml`](.github/workflows/footpicks.yml) pour GitHub Actions, avec les clés dans les Secrets du dépôt. Les deux refusent tout dépassement de quota.
+**Telegram** : les propositions (match, pari en clair, cote mini, MISE en €) arrivent sur ton téléphone, et tu réponds
+`/pris 2,10 12` ou `/passe 12`. Pas à pas pour un débutant qui a déjà un bot : [`docs/TELEGRAM.md`](docs/TELEGRAM.md).
+L'outil n'envoie que des propositions : il ne mise jamais à ta place.
+**Automatisation** : voir [`scripts/windows/INSTALL_WINDOWS.md`](scripts/windows/INSTALL_WINDOWS.md) pour le Planificateur de tâches Windows, ou [`.github/workflows/footpicks.yml`](.github/workflows/footpicks.yml) pour GitHub Actions (today mardi et vendredi 13:05, relecture et réponses Telegram toutes les heures, settle vers
+23:35, rapport le 1er du mois ; ≤ 63 crédits The Odds API par mois), avec les clés dans les Secrets du dépôt
+(`ODDS_API_KEY`, `API_FOOTBALL_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`). Les deux refusent tout dépassement de quota.
 
 ### Clés d'API (fichier `.env`, jamais commité)
 Créer un fichier `.env` à la racine du projet, à côté de `config.yaml`, en partant du modèle `.env.example` :
 ```
 API_FOOTBALL_KEY=<votre clé API-Football>
 ODDS_API_KEY=<votre clé The Odds API>
+TELEGRAM_BOT_TOKEN=<jeton de ton bot, facultatif>
+TELEGRAM_CHAT_ID=<ton chat_id, facultatif>
 ```
 - **API-Football** (offre gratuite, 100 requêtes par jour, budget 90) : compos, blessures, matchs du jour.
 - **The Odds API** (offre gratuite, 500 crédits par mois, budget 450) : cotes Winamax, Betclic et Pinnacle, relevés horodatés.

@@ -1,7 +1,8 @@
 """Base d'état du mode live (``picks.live.state_db``, défaut data/live/state.sqlite, gitignorée).
 
 Tables : ``picks`` (propositions, clé unique match|sélection), ``decisions`` (une décision par
-proposition, clé primaire = pas de doublon), ``runs`` (journal des commandes). Les tables
+proposition, clé primaire = pas de doublon), ``runs`` (journal des commandes), ``telegram_state``
+(offset getUpdates) et ``telegram_updates`` (messages Telegram déjà traités, sans leur contenu). Les tables
 ``odds_snapshots`` et ``api_usage`` vivent aussi ici (base persistée par la tâche planifiée) ;
 ``api_usage`` est le compteur UNIQUE de chaque API (objection 21), y compris pour la CLI données ;
 la base principale (matches, noms) est attachée sous le nom ``fd``.
@@ -50,6 +51,11 @@ DDL = [
   result TEXT, profit_real REAL, settled_utc TEXT)""",
     """CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, utc TEXT, command TEXT, credits INTEGER, message TEXT)""",
+    # Telegram : offset persistant de getUpdates (clé « offset ») et messages déjà traités (clé unique :
+    # un message relu après une coupure n'est jamais traité deux fois). Aucun contenu de message stocké.
+    "CREATE TABLE IF NOT EXISTS telegram_state (key TEXT PRIMARY KEY, value TEXT)",
+    """CREATE TABLE IF NOT EXISTS telegram_updates (
+  update_id INTEGER PRIMARY KEY, utc TEXT NOT NULL, command TEXT, pick_id INTEGER, outcome TEXT)""",
 ]
 
 ACTIVE = ("proposée", "mise à jour")

@@ -32,7 +32,8 @@ class ConfirmResult:
 
 
 def confirm_pick(con, config: dict[str, Any], pick_id: int, odds: float | None, bookmaker: str | None,
-                 bet: bool, stake: float | None = None) -> ConfirmResult:
+                 bet: bool, stake: float | None = None, cancel_on_clv: bool = False) -> ConfirmResult:
+    """``cancel_on_clv`` (réponses Telegram ``/pris``) : un filtre CLV KO ANNULE au lieu d'ajouter une note."""
     p = state.picks_df(con, "id = ?", (int(pick_id),))
     if p.empty:
         raise ValueError(f"proposition #{pick_id} inconnue")
@@ -54,6 +55,9 @@ def confirm_pick(con, config: dict[str, Any], pick_id: int, odds: float | None, 
         reasons.append(f"edge {signed_pct(edge)} ≤ 0")
     if odds < float(pk["min_odds"]):
         reasons.append(f"cote {num(odds)} < {num(float(pk['min_odds']))}")
+    clv_ok = bool(clv_mask(pd.DataFrame([{"odds": float(odds), "p_market": float(r["p_market"])}]), config)[0])
+    if cancel_on_clv and not clv_ok:
+        reasons.append("filtre CLV KO (la cote ne bat plus le marché sans marge de 2 %)")
     if reasons:
         msg = f"#{pick_id} ANNULÉ : {', '.join(reasons)} à la cote affichée {num(odds)}. Ne misez pas."
         state.insert_decision(con, pick_id, placed=0, real_odds=float(odds), real_bookmaker=book, real_edge=edge,
@@ -63,8 +67,7 @@ def confirm_pick(con, config: dict[str, Any], pick_id: int, odds: float | None, 
     note = ""
     if s > float(r["stake"]) + 1e-9:
         note = f"mise saisie {eur(s)} > mise proposée {eur(float(r['stake']))}"
-    one = pd.DataFrame([{"odds": float(odds), "p_market": float(r["p_market"])}])
-    if not bool(clv_mask(one, config)[0]):
+    if not clv_ok:
         note = (note + " ; " if note else "") + "attention : la cote ne bat plus le marché de 2 % (filtre CLV)"
     state.insert_decision(con, pick_id, placed=1, real_odds=float(odds), real_bookmaker=book, real_stake=s,
                           real_edge=edge, status="placé", note=note or None)

@@ -166,7 +166,8 @@ def api_football_lineups(picks: pd.DataFrame) -> dict[int, tuple[bool, str]]:  #
     return out
 
 
-def lineups_cli(all_today: bool = False, offline: bool = False) -> int:  # pragma: no cover - réseau réel
+def lineups_cli(all_today: bool = False, offline: bool = False,
+                notify_fn: Callable[[list[str]], bool | None] | None = None) -> int:  # pragma: no cover - réseau réel
     from footpicks.config import load_config
     from footpicks.data.odds_api import OddsApiClient
     from footpicks.picks.odds import take_snapshot
@@ -190,4 +191,11 @@ def lineups_cli(all_today: bool = False, offline: bool = False) -> int:  # pragm
     out, msgs = run_lineups(con, config, now, snapshot_fn=snap,
                             lineup_fn=None if offline else api_football_lineups, all_today=all_today)
     print(render(out, msgs))
+    if notify_fn is not None:
+        from footpicks.notify.messages import lineups_message
+        from footpicks.picks.core import go_no_go
+
+        txt = lineups_message(out, go_no_go(state.picks_df(con), config, n_boot=500))
+        if txt and notify_fn([txt]) is False:
+            return 5
     return 0

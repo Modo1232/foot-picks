@@ -54,6 +54,14 @@ picks:
     snapshot_reuse_hours: 3            # un relevé plus récent est réutilisé (0 crédit)
     lineups_reserve_per_day: 2         # crédits gardés par jour restant du mois pour lineups
     lineups_window_min: [40, 105]      # minutes avant le coup d'envoi (lineups lancé toutes les heures)
+notify:
+  telegram:                  # docs/TELEGRAM.md — l'outil ENVOIE des propositions, il ne mise jamais
+    # false par défaut en local ; la tâche GitHub passe --telegram. Jeton et chat : TELEGRAM_BOT_TOKEN,
+    # TELEGRAM_CHAT_ID (.env ou secrets GitHub), jamais dans ce fichier.
+    enabled: false
+    # lire les réponses (/pris, /passe, /statut, /aide) par getUpdates ; false si le bot sert déjà à un
+    # autre service (webhook) : les propositions sont envoyées quand même.
+    read_replies: true
 backtest:
   fr_margin: 0.065           # marge moyenne simulée Winamax/Betclic
   group_by: cutoff           # v2 : décisions et bankroll par relevé (info_cutoff) ; "date" = v1

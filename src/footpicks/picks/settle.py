@@ -109,7 +109,29 @@ def af_results(match_ids: list[str]) -> pd.DataFrame:  # pragma: no cover - rés
         return pd.DataFrame(columns=["match_id", "fthg", "ftag"])
 
 
-def settle_cli(offline: bool = False) -> int:  # pragma: no cover - réseau réel
+def settle_notification(con, config: dict[str, Any], results: pd.DataFrame, now: pd.Timestamp) -> list[str]:
+    """Messages Telegram du règlement : propositions réglées À CETTE exécution (+ STOP si atteint)."""
+    from footpicks.notify import messages as M
+    from footpicks.picks.core import go_no_go
+
+    settled = state.picks_df(con, "settled_utc = ?", (state.utc_iso(now),))
+    if settled.empty:
+        return []
+    dec = {int(r[0]): {"placed": r[1], "profit_real": r[2]}
+           for r in con.execute("SELECT pick_id, placed, profit_real FROM decisions").fetchall()}
+    res = results.dropna(subset=["fthg", "ftag"]).drop_duplicates("match_id").set_index("match_id")
+    scores = {m: f"{int(res.at[m, 'fthg'])}-{int(res.at[m, 'ftag'])}" for m in settled["match_id"] if m in res.index}
+    bk = state.bankrolls(con, config)
+    gng = go_no_go(state.picks_df(con), config, n_boot=500)
+    out = [M.settle_message(settled, dec, bk, gng, scores)]
+    stop = float(config["bankroll"]["stop_loss_level"])
+    if min(bk["real"], bk["fictive"]) <= stop:
+        out.append(M.stop_message(min(bk["real"], bk["fictive"]), stop, gng))
+    return [m for m in out if m]
+
+
+def settle_cli(offline: bool = False,
+               notify_fn=None) -> int:  # pragma: no cover - réseau réel
     from datetime import UTC, datetime
 
     from footpicks.config import load_config
@@ -128,4 +150,8 @@ def settle_cli(offline: bool = False) -> int:  # pragma: no cover - réseau rée
     if missing and not offline:
         res = pd.concat([res, af_results(missing)], ignore_index=True)
     print("\n".join(run_settle(con, config, res, now)))
+    if notify_fn is not None:
+        msgs = settle_notification(con, config, res, now)
+        if msgs and notify_fn(msgs) is False:
+            return 5
     return 0

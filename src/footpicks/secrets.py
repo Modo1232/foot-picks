@@ -17,6 +17,8 @@ log = logging.getLogger("footpicks.secrets")
 KEYS = {
     "API_FOOTBALL_KEY": "API-Football (compos, blessures) : https://dashboard.api-football.com",
     "ODDS_API_KEY": "The Odds API (cotes du jour) : https://the-odds-api.com",
+    "TELEGRAM_BOT_TOKEN": "Telegram : @BotFather -> /mybots -> ton bot -> API Token (voir docs/TELEGRAM.md)",
+    "TELEGRAM_CHAT_ID": "Telegram : identifiant de TA conversation avec le bot (voir docs/TELEGRAM.md)",
 }
 
 
@@ -47,11 +49,16 @@ def mask(value: str | None) -> str:
 # ``apiKey=``, ``api_key=``, ``key=``, ``token=`` ou ``x-apisports-key`` dans les messages de ces loggers et
 # des loggers ``footpicks``, au cas où un appelant remettrait urllib3 en DEBUG.
 _SECRET_IN_TEXT = re.compile(r"(?i)\b((?:api[_-]?key|key|token|access_token|x-apisports-key)\s*[=:]\s*)[^&\s\"',)]+")
+# Telegram : le jeton est DANS le chemin de l'URL (https://api.telegram.org/bot<chiffres>:<secret>/sendMessage).
+_TG_BOT_URL = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+_TG_BARE = re.compile(r"(?<![A-Za-z0-9_])\d{8,10}:[A-Za-z0-9_-]{30,}")
 NOISY_LOGGERS = ("urllib3", "urllib3.connectionpool", "requests", "requests.packages.urllib3")
 
 
 def redact(text: str) -> str:
     """Remplace la valeur de toute clé passée en paramètre d'URL ou d'en-tête par ``***``."""
+    text = _TG_BOT_URL.sub("bot***", text)
+    text = _TG_BARE.sub("***", text)
     return _SECRET_IN_TEXT.sub(r"\1***", text)
 
 
@@ -80,7 +87,8 @@ def install_log_redaction() -> None:
             lg.setLevel(logging.WARNING)
         if _FILTER not in lg.filters:
             lg.addFilter(_FILTER)
-    for name in ("footpicks", "footpicks.data.odds_api", "footpicks.data.api_football"):
+    for name in ("footpicks", "footpicks.data.odds_api", "footpicks.data.api_football", "footpicks.notify",
+                 "footpicks.notify.telegram", "footpicks.notify.replies"):
         lg = logging.getLogger(name)
         if _FILTER not in lg.filters:
             lg.addFilter(_FILTER)

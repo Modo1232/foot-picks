@@ -71,6 +71,7 @@ class TodayResult:
     n_clv_rejected: int = 0
     credits_left: int | None = None
     group: pd.Timestamp | None = None
+    gng: dict[str, Any] = field(default_factory=dict)
 
 
 def paris_time(iso_utc: str | None, fmt: str = "%H:%M") -> str:
@@ -101,7 +102,7 @@ def run_today(con, config: dict[str, Any], day: str, now: pd.Timestamp, *,
     group_bk = group_bankroll(picks_all, config, group)
     gng = go_no_go(picks_all, config)
     res = TodayResult(day=day, proposals=pd.DataFrame(), earlier=pd.DataFrame(), bankrolls=bk | {"group": group_bk},
-                      banner=banner(gng))
+                      banner=banner(gng), gng=gng)
     emitted = picks_of_group(picks_all, group)
     res.earlier = emitted[emitted["status"].isin(state.ACTIVE)] if not emitted.empty else emitted
     res.group = group
@@ -314,7 +315,8 @@ def render(res: TodayResult, prudent: bool) -> str:
 
 
 def today_cli(day: str | None, prudent: bool, version: str, offline: bool = False, max_calls: int | None = None,
-              config: dict[str, Any] | None = None) -> int:  # pragma: no cover - réseau réel
+              config: dict[str, Any] | None = None,
+              notify_fn: Callable[[list[str]], bool | None] | None = None) -> int:  # pragma: no cover - réseau réel
     from footpicks.config import load_config
     from footpicks.data.odds_api import OddsApiClient
     from footpicks.picks import fixtures
@@ -354,4 +356,10 @@ def today_cli(day: str | None, prudent: bool, version: str, offline: bool = Fals
     res = run_today(con, config, day, now, snapshot_fn=snap, leagues_today=playing, predict_fn=predict,
                     prudent=prudent, version=version, calendar=calendar)
     print(render(res, prudent))
+    state.log_run(con, "today:done", 0, day)  # repère de la garde horaire (scripts/schedule_guard.py)
+    if notify_fn is not None:
+        from footpicks.notify.messages import today_messages
+
+        if notify_fn(today_messages(res, config, prudent)) is False:
+            return 5
     return 0

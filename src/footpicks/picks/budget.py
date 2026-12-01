@@ -88,7 +88,7 @@ def monthly_plan(config: dict[str, Any], days: int = 31) -> dict[str, Any]:
     budget = int(config["odds_api"].get("monthly_budget", 450))
     af_per_day = 2 + max_picks + 1  # fixtures?date (cache 3 h : 2 fois au plus) + 1 compo par proposition + résultats
     return {
-        "per_league": per_league, "today_max": today, "lineups_max": lineups, "per_day_max": per_day,
+        "per_league": per_league, "cadence_month_max": 9 * per_day, "today_max": today, "lineups_max": lineups, "per_day_max": per_day,
         "month_worst": worst, "budget": budget, "fits": worst <= budget,
         "reserve_per_day": int(lc.get("lineups_reserve_per_day", 2)),
         "af_per_day_max": af_per_day, "af_budget": int(config.get("api_football", {}).get("daily_budget", 90)),
@@ -100,6 +100,8 @@ def monthly_plan(config: dict[str, Any], days: int = 31) -> dict[str, Any]:
             "settle / report : 0 crédit (résultats football-data)",
             f"pire cas : ({today} + {lineups}) × {days} jours = {worst} crédits/mois ; budget {budget} -> "
             + ("OK" if worst <= budget else "DÉPASSEMENT : today réduit le nombre de championnats"),
+            f"cadence GitHub Actions (today mardi + vendredi, docs/TELEGRAM.md) : ≤ 9 relevés/mois × ({today} + "
+            f"{lineups}) = {9 * per_day} crédits/mois au maximum",
             f"API-Football : ≤ {af_per_day} requêtes/jour (compos + résultats) pour un budget de "
             f"{int(config.get('api_football', {}).get('daily_budget', 90))}/jour",
         ],

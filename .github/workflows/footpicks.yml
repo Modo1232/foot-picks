@@ -1,40 +1,54 @@
-# foot-picks — tâches planifiées du mode live. L'outil ne place JAMAIS de pari et ne se connecte à
-# aucun compte de bookmaker : il PROPOSE, l'utilisateur mise lui-même sur Winamax ou Betclic.
+# foot-picks — tâches planifiées + notifications Telegram. L'outil ne place JAMAIS de pari et ne se
+# connecte à aucun compte de bookmaker : il ENVOIE des propositions sur Telegram, l'utilisateur mise
+# lui-même dans l'app Winamax ou Betclic. Guide pas à pas : docs/TELEGRAM.md.
 #
-# Horaires (cron en UTC ; Paris = UTC+1 en hiver, UTC+2 en été) :
-#   today   : 07:41 UTC (08:41 / 09:41 à Paris) — settle d'abord, puis relevé des cotes + propositions
-#   lineups : chaque heure à :17 de 09:17 à 20:17 UTC — sort aussitôt, SANS appel d'API ni installation,
-#             s'il n'y a aucune proposition en attente (scripts/pending_check.py, bibliothèque standard)
-#   settle  : 22:43 UTC — règlement des propositions terminées (0 crédit)
-#   report  : le 1er du mois, 06:23 UTC — rapport HTML du mois précédent
-# Quotas : `python -m footpicks budget --check <commande>` refuse (code 3) toute commande qui ferait
-# dépasser 450 crédits/mois The Odds API (ou 90 requêtes/jour API-Football) ; la commande est alors sautée.
+# Horaires. cron GitHub = UTC, sans heure d'été. Paris = UTC+1 en hiver (fin oct. -> fin mars) et UTC+2
+# en été. Chaque tâche est donc planifiée aux DEUX heures UTC possibles ; scripts/schedule_guard.py
+# (bibliothèque standard, zoneinfo Europe/Paris) ne laisse passer que la bonne, une seule fois :
+#   today        mardi et vendredi, 13:05 à Paris = 12:05 à Londres, juste APRÈS le relevé du modèle
+#                (info_cutoff = 12:00 heure de Londres = 13:00 à Paris ; 12:05 à Paris serait AVANT) :
+#                "5 11,12 * * 2,5" -> 11:05 UTC (été : 13:05 Paris) ou 12:05 UTC (hiver : 13:05 Paris).
+#                Ordre : réponses Telegram (poll), settle, puis relevé des cotes + propositions.
+#   poll+lineups toutes les heures à :17 de 11:17 à 23:17 à Paris : "17 9-22 * * *" (9-22 UTC couvre
+#                11-23 h en été comme en hiver ; la garde écarte 10:17 l'hiver et 00:17 l'été).
+#                Sortie IMMÉDIATE (ni installation ni appel aux API de cotes) s'il n'y a ni proposition
+#                en attente dans les 150 min ni message Telegram non lu.
+#   settle       vers 23:35 à Paris : "35 21,22 * * *" (21:35 UTC l'été, 22:35 UTC l'hiver) ; sortie
+#                immédiate s'il n'y a rien à régler.
+#   report       le 1er du mois, 08:07 (hiver) / 09:07 (été) à Paris : "7 7 1 * *" ; HTML en artefact.
+# GitHub peut retarder une tâche planifiée de quelques minutes à une heure en cas de forte charge.
 #
-# Clés : Settings > Secrets and variables > Actions > New repository secret : ODDS_API_KEY et
-# API_FOOTBALL_KEY. Elles ne sont passées qu'en variables d'environnement, jamais affichées (le code
-# n'écrit que les 4 premiers caractères ; GitHub masque de toute façon les secrets dans les journaux).
+# Coût The Odds API (budget 450/mois) : today ≤ 5 crédits (1 par championnat qui joue, h2h) × 9 relevés
+# au plus par mois (mardis + vendredis) = 45 ; lineups ≤ 2 crédits par relevé × 9 = 18 ; settle, report,
+# Telegram : 0. Total ≤ 63 crédits/mois (+ lancements manuels). `budget --check` refuse tout dépassement.
+# Minutes GitHub Actions (arrondi à la minute SUPÉRIEURE par job) : ≈ 430 exécutions horaires d'1 min
+# + ≈ 60 exécutions de settle d'1 min + travail réel (today ≈ 9 × 6 min, lineups ≈ 70 × 3 min,
+# settle ≈ 20 × 3 min, report 5 min) ≈ 830 min/mois. Dépôt PUBLIC : gratuit (runners standard). Dépôt
+# PRIVÉ (GitHub Free) : 2 000 min/mois incluses -> ≈ 42 % du quota. Détail : docs/TELEGRAM.md.
 #
-# Persistance de l'état : la base data/live/state.sqlite (propositions, décisions, relevés de cotes,
-# compteurs de crédits) est commitée sur la branche dédiée `footpicks-state` (branche orpheline, sans
-# code). Choix : un commit est durable et daté (historique complet, consultable, réversible), alors
-# qu'un artefact expire (90 jours au plus) et qu'un cache peut être évincé — on perdrait la bankroll et
-# le compteur de crédits. Les données dérivées (base football-data, modèle) sont dans un cache :
-# leur perte ne coûte qu'une reconstruction (~5 min, 0 crédit). Dépôt PRIVÉ conseillé (historique de paris).
+# Secrets (Settings > Secrets and variables > Actions) : TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
+# ODDS_API_KEY, API_FOOTBALL_KEY. Passés UNIQUEMENT en variables d'environnement des étapes qui en ont
+# besoin, jamais affichés (GitHub les masque ; le code masque aussi bot<jeton> -> bot***).
+#
+# État : data/live/state.sqlite (propositions, décisions, offset Telegram, compteurs de crédits) est
+# commité sur la branche orpheline `footpicks-state` (durable et daté ; un artefact expire, un cache peut
+# être évincé). Données dérivées (football-data, modèle) : cache, reconstructibles à 0 crédit.
+# `concurrency` : jamais deux exécutions en même temps (une seule écrit l'état à la fois).
 name: foot-picks
 
 on:
   schedule:
-    - cron: "41 7 * * *"
-    - cron: "17 9-20 * * *"
-    - cron: "43 22 * * *"
-    - cron: "23 6 1 * *"
+    - cron: "5 11,12 * * 2,5"
+    - cron: "17 9-22 * * *"
+    - cron: "35 21,22 * * *"
+    - cron: "7 7 1 * *"
   workflow_dispatch:
     inputs:
       command:
         description: "Commande à lancer"
         type: choice
-        options: [today, lineups, settle, report]
-        default: today
+        options: [today, poll-lineups, lineups, settle, report, telegram-test, telegram-whoami, telegram-poll]
+        default: telegram-test
 
 permissions:
   contents: write
@@ -59,11 +73,11 @@ jobs:
         id: cmd
         run: |
           case "${{ github.event.schedule }}" in
-            "41 7 * * *")    c=today ;;
-            "17 9-20 * * *") c=lineups ;;
-            "43 22 * * *")   c=settle ;;
-            "23 6 1 * *")    c=report ;;
-            *)               c="${{ inputs.command }}" ;;
+            "5 11,12 * * 2,5") c=today ;;
+            "17 9-22 * * *")   c=poll-lineups ;;
+            "35 21,22 * * *")  c=settle ;;
+            "7 7 1 * *")       c=report ;;
+            *)                 c="${{ inputs.command }}" ;;
           esac
           echo "name=$c" >> "$GITHUB_OUTPUT"
           echo "Commande : $c"
@@ -79,20 +93,26 @@ jobs:
             echo "Première exécution : pas encore de branche $STATE_BRANCH."
           fi
 
-      - name: Propositions en attente ? (lineups seulement, aucun appel d'API)
-        id: pending
-        if: steps.cmd.outputs.name == 'lineups'
-        run: python3 scripts/pending_check.py data/live/state.sqlite --minutes 150
+      - name: Garde horaire et propositions en attente (aucune installation, aucune API de cotes)
+        id: guard
+        if: github.event_name == 'schedule'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python3 scripts/schedule_guard.py "${{ steps.cmd.outputs.name }}" data/live/state.sqlite
 
       - name: Décider de continuer
         id: go
         run: |
-          if [ "${{ steps.cmd.outputs.name }}" = "lineups" ] && [ "${{ steps.pending.outputs.pending }}" = "0" ]; then
-            echo "Aucune proposition en attente : sortie immédiate."
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ steps.guard.outputs.run }}" != "true" ]; then
+            echo "Sortie immédiate : ${{ steps.guard.outputs.reason }}"
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
+          case "${{ steps.cmd.outputs.name }}" in
+            telegram-*|report) echo "data=false" >> "$GITHUB_OUTPUT" ;;
+            *)                 echo "data=true" >> "$GITHUB_OUTPUT" ;;
+          esac
 
       - uses: actions/setup-python@v5
         if: steps.go.outputs.run == 'true'
@@ -105,7 +125,7 @@ jobs:
         run: pip install -e .
 
       - name: Cache des données dérivées (football-data, modèle live)
-        if: steps.go.outputs.run == 'true'
+        if: steps.go.outputs.run == 'true' && steps.go.outputs.data == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -116,7 +136,7 @@ jobs:
           restore-keys: footpicks-data-
 
       - name: Base football-data et modèle (si absents du cache ; 0 crédit d'API)
-        if: steps.go.outputs.run == 'true' && steps.cmd.outputs.name != 'report'
+        if: steps.go.outputs.run == 'true' && steps.go.outputs.data == 'true'
         run: |
           [ -f data/footpicks.sqlite ] || python -m footpicks.data.build --no-understat
           [ -f data/models/live/model_v2.pkl ] || python -m footpicks train --threads 2 --model v2
@@ -124,15 +144,17 @@ jobs:
       - name: Quota (refus si dépassement)
         id: quota
         if: steps.go.outputs.run == 'true'
-        env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
         run: |
+          case "${{ steps.cmd.outputs.name }}" in
+            telegram-*) echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            poll-lineups) c=lineups ;;
+            *) c="${{ steps.cmd.outputs.name }}" ;;
+          esac
           set +e
-          python -m footpicks budget --check "${{ steps.cmd.outputs.name }}"
+          python -m footpicks budget --check "$c"
           rc=$?
           if [ $rc -eq 3 ]; then
-            echo "::warning::Quota : ${{ steps.cmd.outputs.name }} refusé pour ne pas dépasser le budget d'API."
+            echo "::warning::Quota : $c refusé pour ne pas dépasser le budget d'API."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           elif [ $rc -ne 0 ]; then
             exit $rc
@@ -140,21 +162,43 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Lancer la commande
+      - name: Lancer la commande (+ Telegram)
         if: steps.go.outputs.run == 'true' && steps.quota.outputs.ok == 'true'
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          set +e
+          worst=0
+          step() { "$@"; rc=$?; [ $rc -gt $worst ] && worst=$rc; return 0; }
+          poll() {  # un webhook actif (code 6) ou une erreur Telegram ne bloque jamais la suite
+            python -m footpicks telegram poll || echo "::warning::Réponses Telegram non traitées (voir ci-dessus)."
+          }
           case "${{ steps.cmd.outputs.name }}" in
-            today)   python -m footpicks settle; python -m footpicks today ;;
-            lineups) python -m footpicks lineups ;;
-            settle)  python -m footpicks settle ;;
-            report)  python -m footpicks report --month "$(date -u -d 'last month' +%Y-%m)" ;;
+            today)           poll; step python -m footpicks settle --telegram; step python -m footpicks today --telegram ;;
+            poll-lineups)    poll; step python -m footpicks lineups --telegram ;;
+            lineups)         step python -m footpicks lineups --telegram ;;
+            settle)          step python -m footpicks settle --telegram ;;
+            report)          step python -m footpicks report --telegram --month "$(date -u -d 'last month' +%Y-%m)" ;;
+            telegram-test)   step python -m footpicks telegram test ;;
+            telegram-whoami) step python -m footpicks telegram whoami ;;
+            telegram-poll)   step python -m footpicks telegram poll ;;
           esac
+          exit $worst
+
+      - name: Rapport HTML en artefact
+        if: always() && steps.cmd.outputs.name == 'report' && steps.go.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-mensuel
+          path: docs/rapports_mensuels/*.html
+          if-no-files-found: ignore
+          retention-days: 90
 
       - name: Sauvegarder l'état sur la branche footpicks-state
-        if: always() && steps.go.outputs.run == 'true'
+        if: always() && (steps.go.outputs.run == 'true' || steps.guard.outputs.run == 'true')
         run: |
           [ -f data/live/state.sqlite ] || exit 0
           git config user.name "foot-picks (tâche planifiée)"
