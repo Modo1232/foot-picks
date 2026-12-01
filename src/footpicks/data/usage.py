@@ -9,13 +9,18 @@ quota et enregistrement du coût PRÉVU se font dans la même transaction ``BEGI
 (``reserve``) AVANT l'appel : deux processus ne peuvent pas passer ensemble, et une exception
 réseau laisse le coût prévu compté (prudent). ``adjust`` corrige ensuite avec le coût réel lu
 dans les en-têtes.
+
+Fenêtre glissante (Sportmonks : quota PAR HEURE, fenêtre ouverte par la 1re requête) : ``reserve(...,
+log_call=True)`` journalise aussi l'heure de chaque appel dans ``api_calls`` (même transaction), lue par
+``used_in_window``. Le dernier ``rate_limit`` renvoyé par l'API (restant, remise à zéro) est gardé dans
+``api_rate_limit`` et fait foi s'il est plus pessimiste.
 """
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from footpicks.config import ROOT, load_config, path_of
@@ -33,6 +38,16 @@ USAGE_DDL = """CREATE TABLE IF NOT EXISTS api_usage (
   updated_at TEXT,
   PRIMARY KEY(provider, day)
 )"""
+
+
+CALLS_DDL = [
+    "CREATE TABLE IF NOT EXISTS api_calls (provider TEXT NOT NULL, utc TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_api_calls ON api_calls(provider, utc)",
+    """CREATE TABLE IF NOT EXISTS api_rate_limit (
+  provider TEXT NOT NULL, entity TEXT NOT NULL, remaining INTEGER, resets_utc TEXT, updated_at TEXT,
+  PRIMARY KEY(provider, entity))""",
+]
+CALLS_KEEP_DAYS = 3
 
 
 class BudgetExceeded(RuntimeError):
@@ -59,6 +74,8 @@ def connect(db_path: Path | str | None = None) -> sqlite3.Connection:
     p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(p, timeout=LOCK_TIMEOUT_S)
     con.execute(USAGE_DDL)
+    for ddl in CALLS_DDL:
+        con.execute(ddl)
     con.commit()
     return con
 
@@ -78,12 +95,51 @@ def immediate(con: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 
 
 def reserve(con: sqlite3.Connection, provider: str, cost: int, check: Callable[[sqlite3.Connection], None],
-            now: datetime | None = None) -> None:
+            now: datetime | None = None, log_call: bool = False) -> None:
     """Vérifie le quota (``check`` lève BudgetExceeded) ET enregistre le coût prévu (1 requête,
-    ``cost`` crédits), atomiquement sous verrou. À appeler AVANT l'appel réseau."""
+    ``cost`` crédits), atomiquement sous verrou. À appeler AVANT l'appel réseau.
+    ``log_call`` : horodate aussi l'appel dans ``api_calls`` (quota par fenêtre glissante)."""
+    now = now or utc_now()
     with immediate(con):
         check(con)
         _record(con, provider, credits=cost, now=now, count=True)
+        if log_call:
+            con.execute("INSERT INTO api_calls (provider, utc) VALUES (?, ?)", (provider, _iso(now)))
+            con.execute("DELETE FROM api_calls WHERE provider = ? AND utc < ?",
+                        (provider, _iso(now - timedelta(days=CALLS_KEEP_DAYS))))
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def used_in_window(con: sqlite3.Connection, provider: str, seconds: float, now: datetime | None = None) -> int:
+    """Appels journalisés (``reserve(log_call=True)``) dans les ``seconds`` dernières secondes."""
+    now = now or utc_now()
+    r = con.execute("SELECT COUNT(*) FROM api_calls WHERE provider = ? AND utc > ?",
+                    (provider, _iso(now - timedelta(seconds=seconds)))).fetchone()
+    return int(r[0])
+
+
+def set_rate_limit(con: sqlite3.Connection, provider: str, entity: str | None, remaining: int | None,
+                   resets_in_seconds: float | None, now: datetime | None = None) -> None:
+    """Mémorise le ``rate_limit`` renvoyé par l'API (restant pour l'entité, remise à zéro)."""
+    if remaining is None:
+        return
+    now = now or utc_now()
+    resets = _iso(now + timedelta(seconds=float(resets_in_seconds or 3600)))
+    with immediate(con):
+        con.execute(
+            "INSERT INTO api_rate_limit VALUES (?, ?, ?, ?, ?) ON CONFLICT(provider, entity) DO UPDATE SET "
+            "remaining=excluded.remaining, resets_utc=excluded.resets_utc, updated_at=excluded.updated_at",
+            (provider, entity or "?", int(remaining), resets, _iso(now)))
+
+
+def rate_limit_remaining(con: sqlite3.Connection, provider: str, now: datetime | None = None) -> int | None:
+    """Plus petit ``remaining`` encore valide (remise à zéro pas encore passée), toutes entités ; None sinon."""
+    r = con.execute("SELECT MIN(remaining) FROM api_rate_limit WHERE provider = ? AND resets_utc > ?",
+                    (provider, _iso(now or utc_now()))).fetchone()
+    return None if r is None or r[0] is None else int(r[0])
 
 
 def adjust(con: sqlite3.Connection, provider: str, planned: int, actual: int | None,

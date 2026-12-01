@@ -9,6 +9,7 @@
     aliases --review | --verify LIGUE "NOM" [--to CANONIQUE] | --reject LIGUE "NOM" | --clean-snapshots
     train [--model v1|v2]
     telegram poll | test | whoami
+    sportmonks test [--telegram]   (1 à 2 appels : statut HTTP, ligues accessibles, matchs du jour, compos ; jamais le jeton)
   today, lineups, settle et report acceptent --telegram / --no-telegram (défaut : notify.telegram.enabled).
 
 RÈGLE ABSOLUE : l'outil ne place JAMAIS de pari, ne se connecte à aucun compte de bookmaker et
@@ -142,6 +143,28 @@ def cmd_telegram(a: argparse.Namespace) -> int:
         return 5
 
 
+def cmd_sportmonks(a: argparse.Namespace) -> int:
+    """``sportmonks test`` : 1 à 2 appels ; n'affiche que statut HTTP, ligues, nombre de matchs, compos.
+    Sans jeton : message clair, code 0 (mode dégradé, jamais bloquant)."""
+    from footpicks.data import sportmonks as sm
+    from footpicks.picks import state
+
+    config = load_config()
+    client = sm.SportmonksClient(db_path=state.state_path(config), config=config)
+    lines = sm.smoke_test(client)
+    print("\n".join(lines))
+    send = _notifier(a)
+    if send is not None:
+        from footpicks.notify.telegram import esc
+
+        body = "🔌 <b>Test Sportmonks</b>\n" + "\n".join(esc(x) for x in lines)
+        try:
+            send([body])
+        except Exception as exc:  # noqa: BLE001 - Telegram non configuré : le résumé reste dans le journal
+            print(f"Telegram : résumé non envoyé ({type(exc).__name__}).")
+    return 0
+
+
 def cmd_budget(a: argparse.Namespace) -> int:
     from footpicks.picks import budget, state
 
@@ -154,6 +177,11 @@ def cmd_budget(a: argparse.Namespace) -> int:
     used, cap = budget.af_status(con, config)
     print(f"Ce mois : {st.used}/{st.budget} crédits The Odds API utilisés, {st.remaining} restants, "
           f"réserve lineups {st.reserve} ({st.days_left} jours restants) ; API-Football aujourd'hui : {used}/{cap}")
+    from footpicks.data import usage
+
+    smc = config.get("sportmonks") or {}
+    print(f"Sportmonks : {usage.used_in_window(con, 'sportmonks', 3600)}/{smc.get('hourly_budget', 150)} appels sur "
+          f"60 min, {usage.used_today(con, 'sportmonks')}/{smc.get('daily_budget', 1200)} aujourd'hui (UTC)")
     if a.check:
         ok, msg = budget.check(a.check, con, config)
         print(msg)
@@ -161,7 +189,7 @@ def cmd_budget(a: argparse.Namespace) -> int:
     return 0
 
 
-def review_lines(aliases_csv=None, sources: tuple[str, ...] = ("odds_api", "api_football")) -> list[str]:
+def review_lines(aliases_csv=None, sources: tuple[str, ...] = ("odds_api", "api_football", "sportmonks")) -> list[str]:
     """Alias NON vérifiés (jamais utilisés pour une proposition) + alias vérifiés qui ne reposent que sur
     un toponyme partagé (à relire en priorité)."""
     from footpicks.data.team_names import ALIASES_CSV, is_bare_toponym, read_aliases
@@ -264,7 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     al.add_argument("--verify", nargs=2, metavar=("LIGUE", "NOM"))
     al.add_argument("--reject", nargs=2, metavar=("LIGUE", "NOM"))
     al.add_argument("--to", help="nom canonique (football-data) pour --verify")
-    al.add_argument("--source", default="odds_api", choices=["odds_api", "api_football"])
+    al.add_argument("--source", default="odds_api", choices=["odds_api", "api_football", "sportmonks"])
     al.add_argument("--clean-snapshots", action="store_true", help="désapparier les relevés mal appariés")
     al.set_defaults(func=cmd_aliases)
     tr = sub.add_parser("train", help="(re)construire le modèle live en cache")
@@ -274,6 +302,10 @@ def build_parser() -> argparse.ArgumentParser:
     tg = sub.add_parser("telegram", help="Telegram : poll (réponses), test (message de test), whoami (chat.id)")
     tg.add_argument("action", choices=["poll", "test", "whoami"])
     tg.set_defaults(func=cmd_telegram)
+    sp = sub.add_parser("sportmonks", help="Sportmonks : test (1 à 2 appels, jamais le jeton affiché)")
+    sp.add_argument("action", choices=["test"])
+    _tg_option(sp)
+    sp.set_defaults(func=cmd_sportmonks)
     return ap
 
 

@@ -17,6 +17,7 @@ log = logging.getLogger("footpicks.secrets")
 KEYS = {
     "API_FOOTBALL_KEY": "API-Football (compos, blessures) : https://dashboard.api-football.com",
     "ODDS_API_KEY": "The Odds API (cotes du jour) : https://the-odds-api.com",
+    "SPORTMONKS_API_TOKEN": "Sportmonks (compos officielles, offre Football FREE) : https://my.sportmonks.com/api/tokens",
     "TELEGRAM_BOT_TOKEN": "Telegram : @BotFather -> /mybots -> ton bot -> API Token (voir docs/TELEGRAM.md)",
     "TELEGRAM_CHAT_ID": "Telegram : identifiant de TA conversation avec le bot (voir docs/TELEGRAM.md)",
 }
@@ -46,9 +47,12 @@ def mask(value: str | None) -> str:
 # --------------------------------------------------------------------------- journaux (objection 20)
 # En DEBUG, urllib3 journalise l'URL complète (« GET /v4/...?apiKey=<clé> »). Deux protections :
 # (1) les loggers urllib3/requests sont bridés à WARNING ; (2) un filtre masque toute valeur
-# ``apiKey=``, ``api_key=``, ``key=``, ``token=`` ou ``x-apisports-key`` dans les messages de ces loggers et
+# ``apiKey=``, ``api_key=``, ``api_token=`` (Sportmonks), ``key=``, ``token=``, ``x-apisports-key`` ou
+# ``Authorization:`` (en-tête Sportmonks, éventuellement dans un repr de dict) dans les messages de ces loggers et
 # des loggers ``footpicks``, au cas où un appelant remettrait urllib3 en DEBUG.
-_SECRET_IN_TEXT = re.compile(r"(?i)\b((?:api[_-]?key|key|token|access_token|x-apisports-key)\s*[=:]\s*)[^&\s\"',)]+")
+_SECRET_IN_TEXT = re.compile(
+    r"(?i)\b((?:api[_-]?key|api[_-]?token|key|token|access_token|x-apisports-key|authorization)['\"]?\s*[=:]\s*"
+    r"['\"]?)[^&\s\"',)}]+")
 # Telegram : le jeton est DANS le chemin de l'URL (https://api.telegram.org/bot<chiffres>:<secret>/sendMessage).
 _TG_BOT_URL = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
 _TG_BARE = re.compile(r"(?<![A-Za-z0-9_])\d{8,10}:[A-Za-z0-9_-]{30,}")
@@ -87,7 +91,8 @@ def install_log_redaction() -> None:
             lg.setLevel(logging.WARNING)
         if _FILTER not in lg.filters:
             lg.addFilter(_FILTER)
-    for name in ("footpicks", "footpicks.data.odds_api", "footpicks.data.api_football", "footpicks.notify",
+    for name in ("footpicks", "footpicks.data.odds_api", "footpicks.data.api_football", "footpicks.data.sportmonks",
+                 "footpicks.picks.lineups", "footpicks.notify",
                  "footpicks.notify.telegram", "footpicks.notify.replies"):
         lg = logging.getLogger(name)
         if _FILTER not in lg.filters:

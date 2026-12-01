@@ -49,12 +49,25 @@ def with_footer(body: str, gng: dict[str, Any]) -> str:
     return f"{body}\n\n{footer(gng)}"
 
 
+KEY_ABSENT_WARNING = "⚠️ titulaire(s) clé(s) absent(s) : vérifie avant de miser"
+ABSENT_MARK = "titulaires habituels absents"
+
+
 def _lineup(r: Any) -> str:
-    """« connue (22 joueurs, API-Football) » ou « pas encore connue » (+ raison si l'API est indisponible)."""
+    """Compo avec sa SOURCE : « connue (Sportmonks) · compo officielle publiée », « connue (22 joueurs,
+    API-Football) », « pas encore connue », « inconnue ». N'influence jamais les probabilités."""
     txt = str(r.get("lineup") or "")
     if str(r.get("stage") or "") == "après compo":
+        if txt.startswith("connue ("):
+            return txt
         return f"connue ({txt.removeprefix('connue').strip(' ()') or 'API-Football'})"
+    if "Sportmonks" in txt:
+        return "inconnue" if txt.startswith("inconnue") else "pas encore publiée (Sportmonks)"
     return "pas encore connue" + (" (API-Football indisponible)" if "indisponible" in txt else "")
+
+
+def _absent_warning(r: Any) -> str | None:
+    return KEY_ABSENT_WARNING if ABSENT_MARK in str(r.get("lineup") or "") else None
 
 
 def pick_block(r: dict[str, Any] | pd.Series) -> str:
@@ -74,6 +87,7 @@ def pick_block(r: dict[str, Any] | pd.Series) -> str:
         f"💶 MISE : <b>{esc(eur(stake))}</b>",
         f"📊 Proba {esc(pct(float(r['p_model'])))} · edge {esc(signed_pct(float(r['edge'])))}",
         f"👥 Compo : {esc(_lineup(r))}",
+        *([esc(w)] if (w := _absent_warning(r)) else []),
         "",
         (f"Vérifie la cote dans l'app. Si elle est ≥ <b>{esc(num(mini))}</b>, mise <b>{esc(eur(stake))}</b>, "
          f"puis réponds <code>/pris &lt;cote&gt; {pid}</code> ou <code>/passe {pid}</code>"),
@@ -139,6 +153,8 @@ def lineups_message(out: pd.DataFrame, gng: dict[str, Any]) -> str | None:
             rows.append(f"✅ {name} ({bet}) : toujours valable (cote {esc(num(float(r['odds_current'])))} "
                         f"{esc(book_label(r['bookmaker']))}, mini {esc(num(float(r['min_odds'])))}, "
                         f"mise {esc(eur(float(r['stake'])))}) · compo {esc(_lineup(r))}")
+            if (w := _absent_warning(r)) is not None:
+                rows.append(f"   <b>{esc(w)}</b>")
     return with_footer("\n".join(rows), gng)
 
 

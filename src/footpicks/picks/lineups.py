@@ -1,11 +1,18 @@
 """``python -m footpicks lineups`` : à lancer 60-75 min avant les coups d'envoi.
 
 Relit les cotes des matchs PROPOSÉS (1 crédit par championnat et marché, budget vérifié avant),
-récupère les compositions si API-Football est disponible, puis met à jour ou ANNULE chaque
-proposition (edge ≤ 0, cote < 1,50, filtre CLV KO, cote disparue). Chaque proposition est marquée
-« avant compo » ou « après compo ». Sans proposition en attente : sortie immédiate, aucun appel.
-Le modèle n'utilise pas les compositions (groupe ``lineup_`` non validé) : elles sont affichées
-pour que l'utilisateur vérifie lui-même les absences. Aucun pari n'est placé.
+récupère les compositions, puis met à jour ou ANNULE chaque proposition (edge ≤ 0, cote < 1,50, filtre
+CLV KO, cote disparue). Chaque proposition est marquée « avant compo » ou « après compo ». Sans
+proposition en attente : sortie immédiate, aucun appel.
+
+Ordre des sources de la compo (``combined_lineups``) : Sportmonks si la ligue est couverte CE jour-là par
+l'offre (``/leagues``, cache 24 h) et le match apparié de façon sûre ; sinon API-Football s'il n'est pas
+suspendu (verrou ``_SUSPENDED.json``) ; sinon « compo : inconnue ».
+
+RÈGLE HONNÊTE : la compo ne change PAS les probabilités (les absences n'ont pas amélioré le modèle en
+backtest). Elle est affichée (source, titulaires habituels absents) avec l'avertissement
+« ⚠️ titulaire(s) clé(s) absent(s) : vérifie avant de miser ». Elle n'annule une proposition que si
+``lineups.cancel_if_key_absent`` vaut true (false par défaut). Aucun pari n'est placé.
 """
 from __future__ import annotations
 
@@ -36,6 +43,10 @@ from footpicks.picks.odds import SEL_OUTCOMES, SnapshotReport, book_odds, fair_p
 log = logging.getLogger("footpicks.picks.lineups")
 
 API_MARKET = {"1X2": "h2h", "OU25": "totals"}
+KEY_ABSENT_WARNING = "⚠️ titulaire(s) clé(s) absent(s) : vérifie avant de miser"
+NO_SOURCE = "inconnue (Sportmonks : ligue hors offre ou jeton absent ; API-Football indisponible)"
+# Valeur d'une source de compo : (connue ?, texte affiché[, titulaires habituels absents])
+LineupResult = tuple
 
 
 def pending(con, config: dict[str, Any], now: pd.Timestamp, all_today: bool = False) -> pd.DataFrame:
@@ -110,9 +121,17 @@ def run_lineups(con, config: dict[str, Any], now: pd.Timestamp, *,
     for _, p in pend.iterrows():
         bank = group_bankroll(allp, config, group_of(str(p["decision_date"])))  # bankroll du relevé (objection 17)
         upd = reevaluate(p, odds, config, bank)
-        known, txt = lineups.get(int(p["id"]), (False, AF_UNAVAILABLE))
+        res = lineups.get(int(p["id"])) or (False, AF_UNAVAILABLE)
+        known, txt = bool(res[0]), str(res[1])
+        absent = list(res[2]) if len(res) > 2 and res[2] else []
         upd["lineup"] = txt
         upd["stage"] = "après compo" if known else "avant compo"
+        if absent:  # information seulement : les probabilités du modèle ne changent pas
+            msgs.append(f"#{int(p['id'])} {p['home_team']} – {p['away_team']} : {KEY_ABSENT_WARNING} "
+                        f"({', '.join(absent[:6])})")
+            if upd.get("status") != "annulée" and bool((config.get("lineups") or {}).get("cancel_if_key_absent")):
+                upd |= {"status": "annulée", "cancel_reason": "titulaire(s) clé(s) absent(s) : "
+                        f"{', '.join(absent[:4])} (option lineups.cancel_if_key_absent)"}
         upd["lineup_checked_utc"] = state.utc_iso(now)
         sub = rows[(rows["match_id"] == p["match_id"]) & (rows["bookmaker"] == upd.get("bookmaker", p["bookmaker"]))]
         if not sub.empty:
@@ -135,6 +154,7 @@ def render(out: pd.DataFrame, msgs: list[str]) -> str:
                          "Ne pas miser.")
         else:
             lines += format_pick(r)
+            lines.append(f"    compo : {r.get('lineup') or 'inconnue'}")
             lines.append(f"    -> toujours valable : mise {eur(float(r['stake']))}, à confirmer avec `python -m footpicks confirm`")
     return "\n".join(lines)
 
@@ -158,11 +178,70 @@ def api_football_lineups(picks: pd.DataFrame) -> dict[int, tuple[bool, str]]:  #
                 continue
             af.fetch_lineups(client, [int(r[0])], ttl=600)
             n = client.con.execute("SELECT n_lineup_players FROM af_fixtures WHERE fixture_id = ?", (r[0],)).fetchone()[0]
-            out[int(p["id"])] = ((n or 0) > 0, f"connue ({n} joueurs, API-Football)" if n else "pas encore publiée")
+            out[int(p["id"])] = ((n or 0) > 0, f"connue ({n} joueurs, API-Football)" if n else "pas encore publiée (API-Football)")
     except Exception as exc:  # noqa: BLE001 - suspension, budget, réseau : mode dégradé
         log.warning("API-Football : %s", type(exc).__name__)
         for i in picks["id"]:
             out.setdefault(int(i), (False, AF_UNAVAILABLE))
+    return out
+
+
+def sportmonks_lineups(picks: pd.DataFrame, config: dict[str, Any], client: Any = None,
+                       candidates: Callable[[str], list[str]] | None = None) -> dict[int, LineupResult | None]:
+    """Compos Sportmonks des propositions dont la ligue est couverte aujourd'hui. Valeur None (ou absente) :
+    pas de réponse Sportmonks pour cette proposition -> la source suivante est essayée. Jamais d'exception."""
+    from footpicks.data import sportmonks as sm
+
+    out: dict[int, LineupResult | None] = {}
+    try:
+        client = client or sm.SportmonksClient(db_path=state.state_path(config), config=config)
+        if not client.has_token:
+            return out
+        codes = sm.accessible_codes(client)
+        ids = sm.league_ids(config)
+        mine = picks[picks["league"].isin(codes)]
+        if mine.empty:
+            return out
+        fixtures: list[dict] = []
+        for day in sorted({str(k)[:10] for k in mine["kickoff_utc"]}):  # jour UTC = jour de /fixtures/date
+            fixtures += sm.fixtures_for_date(client, day, leagues=[ids[c] for c in sorted(set(mine["league"]))])
+        cands = candidates or (lambda lg: _canonical(client.con, lg, picks))
+        for _, p in mine.iterrows():
+            f, why = sm.safe_fixture_for(dict(p), fixtures, cands(str(p["league"])), client.aliases_csv)
+            if f is None:
+                log.warning("Sportmonks, #%s : %s", int(p["id"]), why)
+                out[int(p["id"])] = None
+                continue
+            info = sm.lineup_report(client.con, f, dict(p), config)
+            out[int(p["id"])] = (info.known, info.text, info.absent)
+    except Exception as exc:  # noqa: BLE001 - jeton refusé, quota, réseau : source suivante
+        log.warning("Sportmonks indisponible : %s", type(exc).__name__)
+    return out
+
+
+def _canonical(con, league: str, picks: pd.DataFrame) -> list[str]:
+    from footpicks.data.odds_api import canonical_names
+
+    names = canonical_names(con, league)
+    if names:
+        return names
+    g = picks[picks["league"] == league]
+    return sorted(set(g["home_team"]) | set(g["away_team"]))
+
+
+def combined_lineups(picks: pd.DataFrame, config: dict[str, Any], *,
+                     sportmonks_fn: Callable[[pd.DataFrame], dict[int, Any]] | None,
+                     af_fn: Callable[[pd.DataFrame], dict[int, Any]] | None,
+                     af_ok: Callable[[], tuple[bool, str]] = af_available) -> dict[int, LineupResult]:
+    """Sportmonks (ligue couverte) -> API-Football (non suspendu) -> « inconnue »."""
+    out: dict[int, LineupResult] = {}
+    if sportmonks_fn is not None and not picks.empty:
+        out.update({int(k): v for k, v in (sportmonks_fn(picks) or {}).items() if v is not None})
+    rest = picks[~picks["id"].astype(int).isin(out)]
+    if not rest.empty and af_fn is not None and af_ok()[0]:
+        out.update({int(k): v for k, v in (af_fn(rest) or {}).items() if v is not None})
+    for i in picks["id"]:
+        out.setdefault(int(i), (False, NO_SOURCE))
     return out
 
 
@@ -188,8 +267,12 @@ def lineups_cli(all_today: bool = False, offline: bool = False,
         return take_snapshot(client, [lg], config, now, markets=markets, reuse_hours=0, max_calls=1,
                              allowed_credits=allowed)
 
-    out, msgs = run_lineups(con, config, now, snapshot_fn=snap,
-                            lineup_fn=None if offline else api_football_lineups, all_today=all_today)
+    def lineup_fn(picks: pd.DataFrame) -> dict[int, LineupResult]:
+        return combined_lineups(picks, config, sportmonks_fn=lambda p: sportmonks_lineups(p, config),
+                                af_fn=api_football_lineups)
+
+    out, msgs = run_lineups(con, config, now, snapshot_fn=snap, lineup_fn=None if offline else lineup_fn,
+                            all_today=all_today)
     print(render(out, msgs))
     if notify_fn is not None:
         from footpicks.notify.messages import lineups_message

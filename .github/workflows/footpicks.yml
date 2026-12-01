@@ -27,7 +27,9 @@
 # PRIVÉ (GitHub Free) : 2 000 min/mois incluses -> ≈ 42 % du quota. Détail : docs/TELEGRAM.md.
 #
 # Secrets (Settings > Secrets and variables > Actions) : TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
-# ODDS_API_KEY, API_FOOTBALL_KEY. Passés UNIQUEMENT en variables d'environnement des étapes qui en ont
+# ODDS_API_KEY, API_FOOTBALL_KEY, SPORTMONKS_API_TOKEN (facultatif : compos officielles ; sans lui, mode
+# dégradé sans erreur). `sportmonks-test` (manuel) fait 1 à 2 appels et n'affiche que statut HTTP, ligues
+# accessibles, nombre de matchs du jour et présence de compos. Passés UNIQUEMENT en variables d'environnement des étapes qui en ont
 # besoin, jamais affichés (GitHub les masque ; le code masque aussi bot<jeton> -> bot***).
 #
 # État : data/live/state.sqlite (propositions, décisions, offset Telegram, compteurs de crédits) est
@@ -47,7 +49,8 @@ on:
       command:
         description: "Commande à lancer"
         type: choice
-        options: [today, poll-lineups, lineups, settle, report, telegram-test, telegram-whoami, telegram-poll]
+        options: [today, poll-lineups, lineups, settle, report, telegram-test, telegram-whoami, telegram-poll,
+                  sportmonks-test]
         default: telegram-test
 
 permissions:
@@ -110,7 +113,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
           case "${{ steps.cmd.outputs.name }}" in
-            telegram-*|report) echo "data=false" >> "$GITHUB_OUTPUT" ;;
+            telegram-*|report|sportmonks-test) echo "data=false" >> "$GITHUB_OUTPUT" ;;
             *)                 echo "data=true" >> "$GITHUB_OUTPUT" ;;
           esac
 
@@ -146,7 +149,7 @@ jobs:
         if: steps.go.outputs.run == 'true'
         run: |
           case "${{ steps.cmd.outputs.name }}" in
-            telegram-*) echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            telegram-*|sportmonks-test) echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0 ;;  # quota Sportmonks : vérifié dans le code
             poll-lineups) c=lineups ;;
             *) c="${{ steps.cmd.outputs.name }}" ;;
           esac
@@ -167,6 +170,7 @@ jobs:
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          SPORTMONKS_API_TOKEN: ${{ secrets.SPORTMONKS_API_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
@@ -185,6 +189,7 @@ jobs:
             telegram-test)   step python -m footpicks telegram test ;;
             telegram-whoami) step python -m footpicks telegram whoami ;;
             telegram-poll)   step python -m footpicks telegram poll ;;
+            sportmonks-test) step python -m footpicks sportmonks test --telegram ;;
           esac
           exit $worst
 
