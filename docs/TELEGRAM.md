@@ -42,9 +42,9 @@ Le bot n'acceptera des commandes **que** depuis cette conversation : tout autre 
 privée, sur ton propre appareil, et ne partage jamais cette adresse ni une capture d'écran. Si le bot a un
 webhook actif, cette page renvoie une erreur 409 (voir la section 8).
 
-## 3. Ajouter les 4 secrets dans GitHub
+## 3. Ajouter les secrets dans GitHub
 
-Dépôt → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, quatre fois :
+Dépôt → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, une fois par ligne :
 
 | Nom (exactement) | Valeur |
 |---|---|
@@ -52,6 +52,7 @@ Dépôt → **Settings** → **Secrets and variables** → **Actions** → **New
 | `TELEGRAM_CHAT_ID` | le nombre de l'étape 2 |
 | `ODDS_API_KEY` | ta clé The Odds API (https://the-odds-api.com) |
 | `API_FOOTBALL_KEY` | ta clé API-Football (facultative : sans elle, « compo : pas encore connue ») |
+| `SPORTMONKS_API_TOKEN` | ton jeton Sportmonks (facultatif, compos officielles : voir la section 11) |
 
 Les secrets ne sont jamais affichés dans les journaux (GitHub les masque, et le code remplace en plus
 `bot<jeton>` par `bot***` dans tout journal ou message d'erreur).
@@ -194,6 +195,46 @@ soit **13:00 à Paris** toute l'année ; 12:05 à Paris tomberait **avant** ce r
 | avertissement « webhook » | voir la section 8 |
 | aucune tâche planifiée ne tourne | workflow pas encore dans `main`, ou désactivé (onglet Actions) |
 | « Quota : … refusé » | budget de crédits atteint : la commande est sautée, rien n'est dépensé |
+
+## 11. Compos officielles avec Sportmonks
+
+Facultatif. Sportmonks (offre **Football FREE**) publie les compos officielles ~1 h avant le coup d'envoi.
+Couverture actuelle : **Premier League et Bundesliga** (« top leagues tournantes » : elles changent, l'outil relit
+`/leagues` au plus une fois par 24 h), plus la Superliga danoise et la Premiership écossaise (hors de nos 5
+championnats). Quota : 180 appels/heure ; l'outil s'arrête à **150** (fenêtre glissante de 60 min) et à 1 200 par
+jour, compteur commun dans `state.sqlite`. Usage réel : 1 appel `/leagues` par jour + 1 à 2 appels par passage
+`lineups` qui a une proposition en attente.
+
+1. Sur [my.sportmonks.com](https://my.sportmonks.com/) → **API** → **Tokens** → crée un jeton (il n'est affiché
+   qu'une fois). 🔒 Comme le jeton Telegram : jamais dans un chat, un fichier suivi par git ou une capture.
+2. GitHub → **Settings** → **Secrets and variables** → **Actions** → **New repository secret** :
+   nom **`SPORTMONKS_API_TOKEN`**, valeur = le jeton.
+3. **Actions** → **foot-picks** → **Run workflow** → commande **`sportmonks-test`**. Elle fait 1 à 2 appels et
+   affiche **uniquement** : statut HTTP, ligues accessibles, nombre de matchs du jour, compos publiées ou non
+   (et le quota restant). Jamais le jeton (il passe dans l'en-tête `Authorization`, jamais dans une URL). Si
+   Telegram est configuré, le même résumé t'est envoyé.
+   - `HTTP 401` : jeton faux ou supprimé → recrée-le et remplace le secret.
+   - `Couverture foot-picks : aucun des 5 championnats` : la rotation de l'offre ne couvre plus EPL/Bundesliga.
+   - Sans secret : « SPORTMONKS_API_TOKEN absent », code 0 : tout continue en mode dégradé, sans erreur.
+
+**Ordre des sources** pour la compo d'un match proposé : Sportmonks si la ligue est couverte ce jour-là ; sinon
+API-Football s'il n'est pas suspendu ; sinon « compo : inconnue ». Le message indique la source :
+
+```
+✅ #12 Arsenal – Man City (Victoire Arsenal) : toujours valable (…) · compo connue (Sportmonks) · titulaires habituels absents : Arsenal : Martin Ødegaard (remplaçant)
+   ⚠️ titulaire(s) clé(s) absent(s) : vérifie avant de miser
+```
+
+- **Titulaire habituel** = titulaire dans **au moins 60 % des 5 derniers matchs** dont la compo est en cache
+  (3 sur 5). Moins de 3 compos passées en cache : le message dit seulement « compo officielle publiée ». L'historique
+  se remplit tout seul à chaque passage ; `python -m footpicks.data.sportmonks --backfill 21` l'amorce
+  (≈ 1 appel par jour remonté).
+- **Règle honnête :** la compo **ne change pas** les probabilités du modèle (les absences n'ont pas amélioré le
+  modèle en backtest). Elle sert à t'informer. Elle n'annule pas la proposition, sauf si tu mets
+  `cancel_if_key_absent: true` sous `lineups:` dans `config.yaml`.
+- Un nom d'équipe Sportmonks différent du nôtre n'est utilisé qu'après relecture :
+  `python -m footpicks aliases --review`, puis `--verify LIGUE "NOM" --source sportmonks`. En attendant, la compo
+  vient d'API-Football ou reste « inconnue ».
 
 ⚠️ Les paris sportifs comportent un risque réel de perte ; cet outil ne démontre **aucun** avantage
 (**ARGENT RÉEL : NON** tant que les critères go/no-go ne sont pas remplis). Mise uniquement sur un site agréé

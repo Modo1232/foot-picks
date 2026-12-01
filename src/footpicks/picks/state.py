@@ -56,6 +56,19 @@ DDL = [
     "CREATE TABLE IF NOT EXISTS telegram_state (key TEXT PRIMARY KEY, value TEXT)",
     """CREATE TABLE IF NOT EXISTS telegram_updates (
   update_id INTEGER PRIMARY KEY, utc TEXT NOT NULL, command TEXT, pick_id INTEGER, outcome TEXT)""",
+    # Mode Observation (picks/observe.py) : ce que le modèle prédit sur les matchs du jour, SANS mise.
+    # Clé unique (jour, match) : une seule observation par match et par jour, jamais réécrite.
+    """CREATE TABLE IF NOT EXISTS observations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  obs_date TEXT NOT NULL, match_id TEXT NOT NULL, created_utc TEXT NOT NULL,
+  league TEXT, home_team TEXT, away_team TEXT, kickoff_utc TEXT, model_version TEXT,
+  p_h REAL, p_d REAL, p_a REAL, favorite TEXT,                 -- modèle (H/D/A)
+  m_h REAL, m_d REAL, m_a REAL, market_favorite TEXT,          -- marché sans marge (devig power)
+  market_source TEXT, market_books TEXT, odds_json TEXT, snapshot_utc TEXT,
+  fthg INTEGER, ftag INTEGER, result TEXT, result_source TEXT, settled_utc TEXT,
+  model_ok INTEGER, market_ok INTEGER, ll_model REAL, ll_market REAL,
+  UNIQUE(obs_date, match_id))""",
+    "CREATE INDEX IF NOT EXISTS idx_obs_date ON observations(obs_date)",
 ]
 
 ACTIVE = ("proposée", "mise à jour")

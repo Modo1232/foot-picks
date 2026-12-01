@@ -63,7 +63,7 @@ python -m footpicks telegram test   # message de test sur Telegram (poll : lit /
 L'outil n'envoie que des propositions : il ne mise jamais à ta place.
 **Automatisation** : voir [`scripts/windows/INSTALL_WINDOWS.md`](scripts/windows/INSTALL_WINDOWS.md) pour le Planificateur de tâches Windows, ou [`.github/workflows/footpicks.yml`](.github/workflows/footpicks.yml) pour GitHub Actions (today mardi et vendredi 13:05, relecture et réponses Telegram toutes les heures, settle vers
 23:35, rapport le 1er du mois ; ≤ 63 crédits The Odds API par mois), avec les clés dans les Secrets du dépôt
-(`ODDS_API_KEY`, `API_FOOTBALL_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`). Les deux refusent tout dépassement de quota.
+(`ODDS_API_KEY`, `API_FOOTBALL_KEY`, `SPORTMONKS_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`). Les deux refusent tout dépassement de quota.
 
 ### Clés d'API (fichier `.env`, jamais commité)
 Créer un fichier `.env` à la racine du projet, à côté de `config.yaml`, en partant du modèle `.env.example` :
@@ -75,6 +75,7 @@ TELEGRAM_CHAT_ID=<ton chat_id, facultatif>
 ```
 - **API-Football** (offre gratuite, 100 requêtes par jour, budget 90) : compos, blessures, matchs du jour.
 - **The Odds API** (offre gratuite, 500 crédits par mois, budget 450) : cotes Winamax, Betclic et Pinnacle, relevés horodatés.
+- **Sportmonks** (offre Football FREE, 180 appels/heure, budget 150/h) : compos officielles et titulaires habituels absents, **affichés seulement** (ils ne changent pas les probas). Couverture actuelle : **Premier League et Bundesliga**, ligues *tournantes* relues chaque jour par `/leagues`. Crée le secret GitHub `SPORTMONKS_API_TOKEN`, puis lance la commande manuelle `sportmonks-test` (voir [`docs/TELEGRAM.md`](docs/TELEGRAM.md#11-compos-officielles-avec-sportmonks)). Sans jeton : repli sur API-Football, puis « compo : inconnue ».
 - `scripts/check_secrets.py` (test pytest et hook pre-commit) refuse tout commit qui contient une clé.
 
 ### Tests
