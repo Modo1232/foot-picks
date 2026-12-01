@@ -2,10 +2,11 @@
 
     today [--date AAAA-MM-JJ] [--prudent] [--model v1|v2] [--max-calls N] [--offline]
     lineups [--all] [--offline]
+    observe [--date AAAA-MM-JJ] [--model v1|v2] [--offline]   (mode Observation : ne pas miser)
     confirm [--id N --odds 2.10 --bookmaker winamax|betclic --bet|--no-bet [--stake 1.50]]
     settle [--offline]
     report [--month AAAA-MM]
-    budget [--check today|lineups|settle]
+    budget [--check today|lineups|settle|observe]
     aliases --review | --verify LIGUE "NOM" [--to CANONIQUE] | --reject LIGUE "NOM" | --clean-snapshots
     train [--model v1|v2]
     telegram poll | test | whoami
@@ -48,6 +49,13 @@ def cmd_today(a: argparse.Namespace) -> int:
 
     version = a.model or (load_config()["picks"].get("live") or {}).get("model_version", "v2")
     return today_cli(a.date, a.prudent, version, offline=a.offline, max_calls=a.max_calls, notify_fn=_notifier(a))
+
+
+def cmd_observe(a: argparse.Namespace) -> int:
+    from footpicks.picks.observe import observe_cli
+
+    version = a.model or (load_config()["picks"].get("live") or {}).get("model_version", "v2")
+    return observe_cli(a.date, version, offline=a.offline, max_calls=a.max_calls, notify_fn=_notifier(a))
 
 
 def cmd_lineups(a: argparse.Namespace) -> int:
@@ -267,6 +275,13 @@ def build_parser() -> argparse.ArgumentParser:
     lu.add_argument("--offline", action="store_true")
     _tg_option(lu)
     lu.set_defaults(func=cmd_lineups)
+    ob = sub.add_parser("observe", help="mode Observation : prédictions du jour, NE PAS MISER (bilan dans settle)")
+    ob.add_argument("--date", help="AAAA-MM-JJ (défaut : aujourd'hui, heure de Paris)")
+    ob.add_argument("--model", choices=["v1", "v2"], default=None)
+    ob.add_argument("--max-calls", type=int, default=None, help="plafond d'appels The Odds API pour cette exécution")
+    ob.add_argument("--offline", action="store_true", help="aucun appel réseau (relevés en base + fixtures.csv en cache)")
+    _tg_option(ob)
+    ob.set_defaults(func=cmd_observe)
     c = sub.add_parser("confirm", help="enregistrer votre décision (cote réellement affichée)")
     c.add_argument("--id", type=int)
     c.add_argument("--odds", type=lambda s: float(s.replace(",", ".")))
@@ -285,7 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
     _tg_option(r)
     r.set_defaults(func=cmd_report)
     b = sub.add_parser("budget", help="quotas d'API ; --check renvoie 3 en cas de dépassement")
-    b.add_argument("--check", choices=["today", "lineups", "settle", "report", "confirm"])
+    b.add_argument("--check", choices=["today", "lineups", "settle", "report", "confirm", "observe"])
     b.set_defaults(func=cmd_budget)
     al = sub.add_parser("aliases", help="appariement des noms : alias à vérifier à la main")
     al.add_argument("--review", action="store_true", help="lister les alias non vérifiés (défaut)")

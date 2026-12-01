@@ -86,10 +86,14 @@ def monthly_plan(config: dict[str, Any], days: int = 31) -> dict[str, Any]:
     per_day = today + lineups
     worst = per_day * days
     budget = int(config["odds_api"].get("monthly_budget", 450))
+    obs_per_day = odds_cost_per_league(config, ["h2h"]) * n_leagues  # observe : h2h, championnats qui jouent
+    obs_days = 31 - 9  # mardis et vendredis : observe réutilise le relevé de today (< 6 h, 0 crédit)
+    obs_month = obs_per_day * obs_days
     af_per_day = 2 + max_picks + 1  # fixtures?date (cache 3 h : 2 fois au plus) + 1 compo par proposition + résultats
     return {
         "per_league": per_league, "cadence_month_max": 9 * per_day, "today_max": today, "lineups_max": lineups, "per_day_max": per_day,
-        "month_worst": worst, "budget": budget, "fits": worst <= budget,
+        "month_worst": worst, "observe_per_day_max": obs_per_day, "observe_month_max": obs_month,
+        "cadence_with_observe": 9 * per_day + obs_month, "fits_with_observe": 9 * per_day + obs_month <= budget, "budget": budget, "fits": worst <= budget,
         "reserve_per_day": int(lc.get("lineups_reserve_per_day", 2)),
         "af_per_day_max": af_per_day, "af_budget": int(config.get("api_football", {}).get("daily_budget", 90)),
         "lines": [
@@ -102,6 +106,10 @@ def monthly_plan(config: dict[str, Any], days: int = 31) -> dict[str, Any]:
             + ("OK" if worst <= budget else "DÉPASSEMENT : today réduit le nombre de championnats"),
             f"cadence GitHub Actions (today mardi + vendredi, docs/TELEGRAM.md) : ≤ 9 relevés/mois × ({today} + "
             f"{lineups}) = {9 * per_day} crédits/mois au maximum",
+            f"observe (12:15 chaque jour, sauf mardi/vendredi où il suit today) : ≤ {obs_per_day} crédits/jour "
+            f"(h2h, seulement si aucun relevé < 6 h) × {obs_days} jours = {obs_month} ; total cadence "
+            f"{9 * per_day} + {obs_month} = {9 * per_day + obs_month} crédits/mois ≤ {budget} -> "
+            + ("OK" if 9 * per_day + obs_month <= budget else "DÉPASSEMENT"),
             f"API-Football : ≤ {af_per_day} requêtes/jour (compos + résultats) pour un budget de "
             f"{int(config.get('api_football', {}).get('daily_budget', 90))}/jour",
         ],
@@ -125,6 +133,15 @@ def check(command: str, con: sqlite3.Connection, config: dict[str, Any],
         if st.remaining < cost:
             return False, f"{head} -> lineups REFUSÉ (relecture = {cost} crédit)."
         return True, f"{head} ; lineups : {cost} crédit par championnat relu."
+    if command == "observe":
+        # jamais bloquant : sans crédit disponible, observe prend les cotes de fixtures.csv (0 crédit)
+        cost = odds_cost_per_league(config, ["h2h"])
+        n = affordable_leagues(st, len(config["leagues"]), cost, 10)
+        if n == 0:
+            return True, (f"{head} ; réserve lineups {st.reserve} -> observe : AUCUN relevé, cotes fixtures.csv "
+                          "(0 crédit).")
+        return True, (f"{head} ; observe : relevés du jour réutilisés s'ils ont < 6 h, sinon ≤ {n} championnat(s) "
+                      f"à {cost} crédit (h2h).")
     if command in ("settle", "report", "confirm"):
         return True, f"{head} ; {command} : 0 crédit."
     raise ValueError(f"commande inconnue : {command}")

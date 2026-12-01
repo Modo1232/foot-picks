@@ -9,6 +9,7 @@ traité deux fois. Commandes :
   (une seule par proposition : pas de doublon).
 * ``/passe [id]`` : décision « non placé ».
 * ``/statut`` : propositions en cours, bankrolls, quotas d'API. ``/aide`` (et ``/start``) : l'aide.
+* ``/observation`` : cumul du mode Observation (favori du modèle juste X/Y, log loss modèle contre marché).
 
 SÉCURITÉ : seuls les messages dont ``chat.id == TELEGRAM_CHAT_ID`` sont lus ; les autres sont ignorés
 et journalisés SANS leur contenu. Un webhook actif (409) est signalé clairement et n'est JAMAIS supprimé.
@@ -46,6 +47,7 @@ HELP = ("🤖 <b>Commandes</b>\n"
         "Je recalcule l'edge : si ce n'est plus bon, je réponds « ANNULÉ, ne mise pas ».\n"
         "<code>/passe [id]</code> : tu ne mises pas sur cette proposition.\n"
         "<code>/statut</code> : propositions en cours, bankroll, quotas.\n"
+        "<code>/observation</code> : cumul du mode Observation (favori du modèle juste ou non ; aucune mise).\n"
         "<code>/aide</code> : cette aide.\n"
         "Sans id, la commande vise la seule proposition en attente (s'il n'y en a qu'une).\n"
         "Je ne place jamais de pari : c'est toi qui mises dans l'app Winamax ou Betclic.")
@@ -125,6 +127,11 @@ def handle(con: sqlite3.Connection, config: dict[str, Any], text: str) -> tuple[
         return HELP, cmd, None, "aide"
     if cmd == "statut":
         return status_text(con, config), cmd, None, "statut"
+    if cmd in ("observation", "observations"):
+        from footpicks.picks import observe
+
+        gng = go_no_go(state.picks_df(con), config, n_boot=200)
+        return M.observation_cumul_message(observe.cumulative(con), gng), cmd, None, "observation"
     if cmd == "passe":
         pid, err = _target(con, args[0] if args else None)
         if err:

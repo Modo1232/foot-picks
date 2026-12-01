@@ -1,6 +1,6 @@
 """Garde horaire de la tâche GitHub Actions (bibliothèque standard uniquement, AUCUN appel aux API de cotes).
 
-Usage : python scripts/schedule_guard.py <today|poll-lineups|settle> [data/live/state.sqlite] [--now ISO]
+Usage : python scripts/schedule_guard.py <today|observe|poll-lineups|settle> [data/live/state.sqlite] [--now ISO]
 Affiche ``run=true|false`` et ``reason=…`` (et les écrit dans $GITHUB_OUTPUT s'il existe).
 
 Pourquoi : cron GitHub est en UTC, sans heure d'été. Chaque tâche est donc planifiée aux DEUX heures
@@ -9,11 +9,14 @@ heure de Paris (zoneinfo gère le changement d'heure), une seule fois par jour (
 
 * today        : mardi ou vendredi, à partir de 13:00 heure de Paris (= 12:00 à Londres, l'heure du
                  relevé ``info_cutoff`` du modèle), une seule fois par jour.
+* observe      : chaque jour à partir de 12:10 heure de Paris (jusqu'à 16:00), une seule fois par jour ; jamais
+                 le mardi ni le vendredi (observe est alors lancé dans la tâche today de 13:05, après les
+                 propositions, pour réutiliser son relevé de cotes et citer les propositions).
 * poll-lineups : de 11:00 à 23:59 heure de Paris ; ne continue QUE s'il y a une proposition en attente
                  dans les 150 min (scripts/pending_check.py) ou un message Telegram non lu (getUpdates,
                  ``limit=1`` sans consommer le message). Sinon sortie immédiate : ni installation ni API.
 * settle       : à partir de 23:25 heure de Paris (jusqu'à 03:00), une fois par 20 h, et seulement s'il
-                 reste une proposition terminée à régler.
+                 reste une proposition ou une observation terminée à régler.
 
 Le jeton Telegram (variable TELEGRAM_BOT_TOKEN) n'est jamais affiché : en cas d'erreur, seul le type
 d'erreur est écrit. Un webhook actif (409) produit un avertissement clair ; il n'est jamais supprimé.
@@ -76,12 +79,18 @@ def to_settle(db: str, now: datetime) -> int:
         return 0
     con = sqlite3.connect(db)
     try:
-        return int(con.execute("SELECT COUNT(*) FROM picks WHERE result IS NULL AND kickoff_utc <= ?",
-                               (iso(now - timedelta(hours=2)),)).fetchone()[0])
+        n = int(con.execute("SELECT COUNT(*) FROM picks WHERE result IS NULL AND kickoff_utc <= ?",
+                            (iso(now - timedelta(hours=2)),)).fetchone()[0])
     except sqlite3.OperationalError:
-        return 0
+        n = 0
+    try:  # mode Observation : observations terminées sans résultat (en attente jusqu'au lendemain)
+        n += int(con.execute("SELECT COUNT(*) FROM observations WHERE result IS NULL AND kickoff_utc <= ?",
+                             (iso(now - timedelta(hours=2)),)).fetchone()[0])
+    except sqlite3.OperationalError:
+        pass
     finally:
         con.close()
+    return n
 
 
 def read_replies_enabled(config_path: Path = ROOT / "config.yaml") -> bool:
@@ -140,6 +149,16 @@ def decide(command: str, db: str, now: datetime, token: str | None = None, opene
             return False, "today déjà lancé aujourd'hui"
         mark(db, "cron:today", now)
         return True, f"{local:%a %H:%M} à Paris : relevé + propositions"
+    if command == "observe":
+        if local.weekday() in (1, 4):
+            return False, "mardi ou vendredi : observe est lancé avec today à 13:05"
+        if not 12 * 60 + 10 <= hm < 16 * 60:
+            return False, f"{local:%H:%M} à Paris : hors de la plage 12:10-16:00"
+        start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if ran_since(db, ("cron:observe", "observe:done"), start):
+            return False, "observe déjà lancé aujourd'hui"
+        mark(db, "cron:observe", now)
+        return True, f"{local:%a %H:%M} à Paris : observation du jour (ne pas miser)"
     if command == "poll-lineups":
         if not 11 <= local.hour <= 23:
             return False, f"{local:%H:%M} à Paris : hors de la plage 11:00-23:59"
@@ -157,7 +176,7 @@ def decide(command: str, db: str, now: datetime, token: str | None = None, opene
         if n == 0:
             return False, "rien à régler : sortie immédiate"
         mark(db, "cron:settle", now)
-        return True, f"{n} proposition(s) à régler"
+        return True, f"{n} proposition(s) ou observation(s) à régler"
     return True, f"commande {command} : pas de garde"
 
 

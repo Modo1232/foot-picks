@@ -224,3 +224,60 @@ def hello_message(gng: dict[str, Any]) -> str:
     return with_footer("✅ <b>Test foot-picks</b> : le bot fonctionne et t'enverra les propositions.\n"
                        "Rappel : l'outil ne place jamais de pari ; c'est toi qui mises dans l'app.", gng)
 
+
+
+# --------------------------------------------------------------------------- observation (picks/observe.py)
+OBS_HEAD = "👀 <b>OBSERVATION — ne pas miser</b>"
+OBS_NOTE = ("<i>Suivi du modèle uniquement : aucune mise, ce ne sont pas des propositions. "
+            "Bilan vers 23:35 (ou le lendemain si le résultat n'est pas encore publié).</i>")
+
+
+def _day_fr(day: str) -> str:
+    ts = pd.Timestamp(day)
+    return f"{DAYS[ts.weekday()]} {ts:%d/%m}"
+
+
+def observation_message(res: Any, gng: dict[str, Any]) -> str:
+    """« 👀 OBSERVATION — ne pas miser » : une ligne par match du jour (modèle, marché sans marge, favori)."""
+    from footpicks.picks.observe import NO_MATCH, match_line
+
+    rows = [OBS_HEAD, f"📅 {esc(_day_fr(res.day))} · modèle {esc(str(res.rows['model_version'].iloc[0]) if not res.rows.empty else 'v2')} "
+            "figé · marché = consensus sans marge (power)"]
+    if res.rows is None or res.rows.empty:
+        rows.append(f"{esc(NO_MATCH)}.")
+    else:
+        for _, r in res.rows.iterrows():
+            rows.append("• " + esc(match_line(r, (res.picks or {}).get(r["match_id"]))))
+        src = sorted({str(s) for s in res.rows["market_source"].dropna()})
+        if src:
+            rows.append(f"Cotes du marché : {esc(', '.join(src))}")
+    rows += ["", OBS_NOTE]
+    return with_footer("\n".join(rows), gng)
+
+
+def observation_settle_message(settled: pd.DataFrame, waiting: pd.DataFrame, cum: dict[str, Any],
+                               gng: dict[str, Any]) -> str | None:
+    """« 📋 BILAN OBSERVATION » : score, ✅ si le favori du modèle a gagné, ❌ sinon, puis le cumul."""
+    from footpicks.picks.observe import cumulative_lines, favorite_name
+
+    if (settled is None or settled.empty) and (waiting is None or waiting.empty):
+        return None
+    rows = ["📋 <b>BILAN OBSERVATION</b> (aucune mise)"]
+    for _, r in (settled if settled is not None else pd.DataFrame()).iterrows():
+        ok = int(r["model_ok"]) == 1
+        fav = favorite_name(r["favorite"], r["home_team"], r["away_team"])
+        rows.append(f"{'✅' if ok else '❌'} {esc(r['home_team'])} {int(r['fthg'])}-{int(r['ftag'])} {esc(r['away_team'])}"
+                    f" · favori du modèle : {esc(fav)}")
+    for _, r in (waiting if waiting is not None else pd.DataFrame()).iterrows():
+        rows.append(f"⏳ {esc(r['home_team'])} – {esc(r['away_team'])} : résultat pas encore publié (en attente)")
+    rows.append("")
+    rows += [esc(x) for x in cumulative_lines(cum)]
+    return with_footer("\n".join(rows), gng)
+
+
+def observation_cumul_message(cum: dict[str, Any], gng: dict[str, Any]) -> str:
+    """Réponse à /observation : le cumul du mode Observation."""
+    from footpicks.picks.observe import cumulative_lines
+
+    return with_footer("👀 <b>Observation : cumul</b> (aucune mise)\n" + "\n".join(esc(x) for x in cumulative_lines(cum)),
+                       gng)

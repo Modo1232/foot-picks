@@ -137,21 +137,39 @@ def settle_cli(offline: bool = False,
     from footpicks.config import load_config
     from footpicks.picks import fixtures
 
+    from footpicks.picks import observe
+
     config = load_config()
     con = state.connect()
     now = pd.Timestamp(datetime.now(UTC))
     todo = state.picks_df(con, "result IS NULL")
-    if todo.empty:
+    obs_todo = observe.pending(con, now)
+    if todo.empty and obs_todo.empty:
         print("Rien à régler.")
         return 0
     cur = fixtures.refresh_current_season(offline=offline)
     res = cur[["match_id", "fthg", "ftag"]] if not cur.empty else pd.DataFrame(columns=["match_id", "fthg", "ftag"])
-    missing = [m for m in todo["match_id"] if m not in set(res.dropna()["match_id"])]
+    res = res.assign(source="football-data")
+    known = set(res.dropna(subset=["fthg", "ftag"])["match_id"])
+    missing = list(dict.fromkeys(m for m in [*todo["match_id"], *obs_todo["match_id"]] if m not in known))
     if missing and not offline:
-        res = pd.concat([res, af_results(missing)], ignore_index=True)
-    print("\n".join(run_settle(con, config, res, now)))
+        res = pd.concat([res, af_results(missing).assign(source="API-Football")], ignore_index=True)
+    msgs: list[str] = []
+    if not todo.empty:
+        print("\n".join(run_settle(con, config, res, now)))
+        if notify_fn is not None:
+            msgs += settle_notification(con, config, res, now)
+    # Mode Observation : même source de résultats ; un résultat absent reste en attente (lendemain)
+    obs_settled, obs_waiting = observe.settle_observations(con, res, now)
+    print(observe.settle_text(obs_settled, obs_waiting, observe.cumulative(con)))
     if notify_fn is not None:
-        msgs = settle_notification(con, config, res, now)
-        if msgs and notify_fn(msgs) is False:
-            return 5
+        from footpicks.notify.messages import observation_settle_message
+        from footpicks.picks.core import go_no_go
+
+        m = observation_settle_message(obs_settled, obs_waiting, observe.cumulative(con),
+                                       go_no_go(state.picks_df(con), config, n_boot=200))
+        if m:
+            msgs.append(m)
+    if msgs and notify_fn is not None and notify_fn(msgs) is False:
+        return 5
     return 0

@@ -46,9 +46,20 @@ import requests
 
 from footpicks.config import load_config, path_of
 from footpicks.data import usage
-from footpicks.data.team_names import ALIASES_CSV, mapping_is_safe, read_aliases, verified_map
+from footpicks.data.team_names import (
+    ALIASES_CSV,
+    mapping_is_safe,
+    read_aliases,
+    verified_map,
+)
 from footpicks.data.usage import BudgetExceeded
-from footpicks.secrets import MissingKeyError, get_key, install_log_redaction, mask, redact
+from footpicks.secrets import (
+    MissingKeyError,
+    get_key,
+    install_log_redaction,
+    mask,
+    redact,
+)
 
 log = logging.getLogger("footpicks.data.sportmonks")
 install_log_redaction()
@@ -392,7 +403,7 @@ def parse_fixture(fx: dict, by_id: dict[int, str] | None = None) -> dict[str, An
     return {
         "fixture_id": _int(fx.get("id")), "league_id": _int(fx.get("league_id")),
         "league": by_id.get(_int(fx.get("league_id"))), "kickoff_utc": ko,
-        "date_london": (datetime.fromisoformat(ko.replace("Z", "+00:00")).astimezone(LONDON).strftime("%Y-%m-%d")
+        "date_london": (datetime.fromisoformat(ko).astimezone(LONDON).strftime("%Y-%m-%d")
                         if ko else None),
         "state": _state(fx),
         "home_id": _int(home.get("id")), "home_name": home.get("name"),
