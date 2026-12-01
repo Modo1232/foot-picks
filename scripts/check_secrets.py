@@ -3,7 +3,7 @@
 Usage : python scripts/check_secrets.py            (tous les fichiers suivis)
         python scripts/check_secrets.py --staged   (fichiers indexés, pour le hook pre-commit)
 Détecte (objection 25) : ``NOM_MAJUSCULE_KEY=valeur`` ET les clés passées dans une URL ou une chaîne
-(``apiKey=``, ``api_key=``, ``key=`` suivis d'au moins 16 caractères alphanumériques) ET les jetons de bot
+(``apiKey=``, ``api_key=``, ``api_token=`` (Sportmonks), ``key=`` suivis d'au moins 16 caractères alphanumériques) ET les jetons de bot
 Telegram (``[0-9]{8,10}:[A-Za-z0-9_-]{35}``, seuls ou dans une URL ``/bot<jeton>/``).
 Hors d'un dépôt git (ou sans git) : repli sur un parcours des fichiers du projet (``.gitignore``
 simplifié respecté : ``.env``, ``/data/``, ``logs/``…).
@@ -29,8 +29,8 @@ ASSIGN = re.compile(
 )
 NAME_REF = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 TOKEN = re.compile(r"^[A-Za-z0-9_\-\.]{8,}$")
-# clé dans une URL / une chaîne : apiKey=…, api_key=…, key=… (≥ 16 caractères alphanumériques)
-URL_KEY = re.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|key)=([A-Za-z0-9]{16,})")
+# clé dans une URL / une chaîne : apiKey=…, api_key=…, api_token=… (Sportmonks), key=… (≥ 16 caractères alphanumériques)
+URL_KEY = re.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|api[_-]?token|key)=([A-Za-z0-9]{16,})")
 # jeton de bot Telegram : <8 à 10 chiffres>:<35 caractères>, n'importe où (URL api.telegram.org/bot<jeton>/…)
 TELEGRAM_TOKEN = re.compile(r"(?<![0-9])(\d{8,10}:[A-Za-z0-9_-]{35})(?![A-Za-z0-9_-])")
 PLACEHOLDERS = {"", "xxx", "changeme", "your_key_here", "<your-key>", "${{", "none", "null"}

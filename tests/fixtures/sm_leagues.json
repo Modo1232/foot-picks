@@ -1,0 +1,87 @@
+{
+ "data": [
+  {
+   "id": 8,
+   "sport_id": 1,
+   "country_id": 462,
+   "name": "Premier League",
+   "active": true,
+   "short_code": "UK PL",
+   "type": "league",
+   "sub_type": "domestic",
+   "last_played_at": "2026-11-30 16:30:00",
+   "category": 1,
+   "has_jerseys": false
+  },
+  {
+   "id": 82,
+   "sport_id": 1,
+   "country_id": 11,
+   "name": "Bundesliga",
+   "active": true,
+   "short_code": "GER BL",
+   "type": "league",
+   "sub_type": "domestic",
+   "last_played_at": "2026-11-30 16:30:00",
+   "category": 1,
+   "has_jerseys": false
+  },
+  {
+   "id": 271,
+   "sport_id": 1,
+   "country_id": 320,
+   "name": "Superliga",
+   "active": true,
+   "short_code": "DNK SL",
+   "type": "league",
+   "sub_type": "domestic",
+   "last_played_at": "2026-11-30 17:00:00",
+   "category": 2,
+   "has_jerseys": false
+  },
+  {
+   "id": 501,
+   "sport_id": 1,
+   "country_id": 1161,
+   "name": "Premiership",
+   "active": true,
+   "short_code": "SCO P",
+   "type": "league",
+   "sub_type": "domestic",
+   "last_played_at": "2026-11-29 15:00:00",
+   "category": 2,
+   "has_jerseys": false
+  }
+ ],
+ "pagination": {
+  "count": 4,
+  "per_page": 50,
+  "current_page": 1,
+  "next_page": null,
+  "has_more": false
+ },
+ "subscription": [
+  {
+   "meta": {
+    "trial_ends_at": null,
+    "ends_at": null,
+    "current_timestamp": 1764950000
+   },
+   "plans": [
+    {
+     "plan": "Football Free Plan",
+     "sport": "Football",
+     "category": "Standard"
+    }
+   ],
+   "add_ons": [],
+   "widgets": []
+  }
+ ],
+ "rate_limit": {
+  "resets_in_seconds": 3412,
+  "remaining": 179,
+  "requested_entity": "League"
+ },
+ "timezone": "UTC"
+}
