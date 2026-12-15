@@ -1,97 +1,184 @@
 # foot-picks
 
-Outil Python **d'aide à la décision** pour les paris football (Premier League, Ligue 1, Liga, Bundesliga, Serie A).
-Il propose chaque jour **0, 1 ou 2 paris**. **Il ne place jamais de pari** et ne se connecte à aucun compte bookmaker :
-l'utilisateur décide et mise lui-même, sur un site agréé ANJ.
+**An honest football betting model in Python**: Dixon-Coles, Elo and calibrated machine learning,
+margin-free value detection, and risk-managed singles and accumulators (combos).
 
-Projet portfolio quant. Le but est la **rigueur** : walk-forward strict, audit indépendant, correction pour tests multiples, résultats publiés même quand ils sont négatifs.
+> **This project makes no promise of profit.** It is a data-science and quantitative-finance portfolio
+> project. It **never places a bet**: it prints analyses and you decide, or better, you don't.
+> On every dataset tested so far (synthetic, see below), **the strategy loses money, and accumulators lose the most**.
+> Betting involves a real risk of loss. Only stake money you can afford to lose entirely. 18+.
+> France: *Joueurs Info Service* 09 74 75 13 13.
 
-> ## Verdict : la stratégie ne bat pas le marché. **ARGENT RÉEL : NON.**
-> - **Log loss** : le meilleur modèle est au niveau de Pinnacle à l'ouverture, parce qu'il prend ses cotes en entrée. Il est moins bon que Pinnacle à la clôture sur toutes les saisons testées.
-> - **Sans aucune cote en entrée**, le modèle perd environ 0,02 de log loss face à Pinnacle sur chaque saison.
-> - **CLV** (devig « power », cotes Bet365 réelles) : le mélange v2 est à −4,3 % en pseudo-test (2023-24 et 2024-25) et à −8,0 % sur 2025-26. Les seules CLV positives (+5 à +8 % sur la validation 2022-23) reposent sur 3 à 6 paris, avec un intervalle de confiance qui contient 0. Sur toutes les sélections Bet365 à cote ≥ 1,50, la CLV vaut environ −6 %.
-> - **Correction pour tests multiples** : aucune variante n'est significative après Holm, en v1 (0/18) comme en v2 (0/14 variantes distinctes).
-> - **Marge des bookmakers français** : sur 55 matchs relevés, la marge 1X2 est d'environ 11 % chez Betclic et 14 % chez Winamax, au-delà des 6,5 % supposés dans la simulation.
->
-> Le passage à « argent réel : oui » exige **au moins 150 propositions suivies en direct**, **une CLV moyenne > +1 %** (devig power) **et une borne basse de l'IC95 du ROI > 0**. Le backtest seul ne suffit jamais.
+---
 
-Rapports : [`docs/backtest_v1.html`](docs/backtest_v1.html), [`docs/backtest_v2.html`](docs/backtest_v2.html),
-notebook [`notebooks/peut_on_battre_winamax_betclic.ipynb`](notebooks/peut_on_battre_winamax_betclic.ipynb),
-rapports d'agents dans [`docs/rapports/`](docs/rapports/) (dont [l'audit](docs/rapports/auditeur.md)).
+## Quickstart (no API key, no download)
 
-## Méthode
+```bash
+pip install -r requirements.txt && pip install -e .
+python -m footpicks demo            # synthetic league: honest backtest + tickets for the last round
+python -m pytest                    # 26 tests, including anti-leakage tests
+```
 
-| Étape | Contenu |
+The demo writes [`reports/demo_backtest.md`](reports/demo_backtest.md),
+[`reports/demo_tickets.md`](reports/demo_tickets.md) and two charts.
+
+## What it does
+
+1. **Data**: football-data.co.uk season CSVs (results, shots, shots on target, 1X2, over/under 2.5 and
+   Asian handicap odds) that **you** download, or a **synthetic demo league** generated locally.
+2. **Probabilities** for 1X2, double chance, over/under 1.5/2.5/3.5, BTTS and Asian handicap ±0.5/±1.5.
+3. **Margin removal**: bookmaker odds are turned into fair probabilities (power method by default).
+4. **Value**: edge = p_model − p_fair, EV = p × odds − 1. Only selections with EV above a threshold survive.
+5. **Tickets**: singles and combos of 2 to 5 legs from different matches, each with its estimated win
+   probability, **probability of losing**, total odds, EV, risk level, a one-sentence reason and a stake.
+6. **Walk-forward backtest**: the model is refitted every week on the past only, then bets are simulated
+   day by day with exactly the same rules as the live tool.
+
+## Method and design decisions
+
+| Step | Choice | Why |
+|---|---|---|
+| Goals model | **Dixon-Coles** (Poisson + low-score correction rho), exponential time decay (half-life 180 days), L2 shrinkage | Interpretable (attack/defence per team), gives a full score matrix, so **every market** (O/U, BTTS, handicap) comes from one coherent model |
+| Ratings | **Elo** with home advantage and goal-difference multiplier; same-day results never leak | Simple, robust baseline; used as a feature and as an Elo-only model |
+| ML | **Multinomial logistic regression** on form features + Dixon-Coles log-odds | Few thousand matches and noisy features: a linear model is as good as boosting and readable. XGBoost/LightGBM only once xG/line-ups are added |
+| Calibration | Isotonic (or Platt) on the most recent 25 % of the training window | Probabilities must be *true* probabilities, since EV and Kelly depend on them |
+| Model selection | Walk-forward: ML is used only if its **past out-of-sample** log loss beats Dixon-Coles | Prevents choosing a model with hindsight. In the demo, ML never wins, so Dixon-Coles is used |
+| Features | goals for/against over 5 and 10 matches, shots on target over 5, recency-weighted form, rest days, Elo gap | All computed from matches **strictly before** the match date (tested) |
+| Margin removal | **power** method (proportional available) | Bookmakers load more margin on long shots, and the power method accounts for it |
+| Stakes | **¼ Kelly** on the current bankroll + hard caps | Kelly sizes by edge; the quarter fraction absorbs model error; caps bound the worst case |
+
+### Risk management (`config.example.yaml`, applied before any ticket is shown)
+
+| Rule | Default |
 |---|---|
-| Données | football-data.co.uk, 1516 → 2627 : 20 311 matchs avec résultats, tirs et cotes d'ouverture et de clôture (Pinnacle, Bet365, moyenne, max, O/U 2,5). Base SQLite, table de correspondance des noms, tests de qualité. |
-| Horloge anti-fuite | Pour chaque match, `info_cutoff` = heure du relevé des cotes d'ouverture (vendredi 12:00 pour les matchs du week-end, mardi 12:00 en semaine). Le match n'utilise que des matchs **terminés** avant cet instant : un match du dimanche ne connaît pas les résultats du samedi. Vérifié par des tests de brouillage. |
-| Modèles | Dixon-Coles (correction rho, décroissance temporelle) → LightGBM calibré (isotonique), déterministe → mélange logistique avec la proba Pinnacle sans marge, ou la moyenne du marché si Pinnacle manque. Variante « sans marché » sans aucune cote en entrée. |
-| Découpage | Réglage 1617-2122, sélection sur 2223 seule, pseudo-test 2324-2425. **2526 a été ouverte une fois en v1 : elle est désormais « grillée »** (présentée, mais ce n'est plus un test indépendant). Tous les essais sont tracés dans [`docs/essais/configurations.jsonl`](docs/essais/configurations.jsonl) (87 essais de sélection). |
-| Backtest | Walk-forward, décisions et bankroll par relevé, règles identiques à l'outil quotidien. Cotes FR simulées (Pinnacle sans marge × 1,065), cotes Bet365 réelles, repli sur la moyenne du marché. Mesures : log loss et Brier contre Pinnacle, calibration, ROI avec IC95 par bootstrap par relevé, CLV (power, proportionnelle en sensibilité), Holm. |
-| Audit | Agent indépendant chargé de prouver que le backtest est faux. 25 objections, toutes corrigées ou documentées (voir [`auditeur.md`](docs/rapports/auditeur.md)). Exemple : une CLV positive était un artefact de la devig proportionnelle sur les cotes longues. |
+| Single | EV > 5 %, stake ≤ 2 % of bankroll |
+| Combo | 2–5 legs, each leg EV > 2 %, total EV > 5 %, stake ≤ **min(10 €, 10 % of bankroll)** |
+| Suspicious edge | edge > 10 points → excluded (far more often a model error than a gift) |
+| Odds per leg | 1.20 to 4.00 |
+| Same match in one combo | forbidden (correlation not modelled) |
+| Daily stake / weekly loss | 20 € / 30 € (pause until next week) |
+| Stop-loss | bankroll ≤ 50 € → the tool proposes nothing |
+| Martingale, chasing losses | impossible: stakes are a fraction of the *current* bankroll, so they shrink after losses |
 
-### Facteurs retenus et rejetés (ablation hors échantillon)
-- **Retenu :** le marché (cotes d'ouverture sans marge). C'est le seul groupe qui améliore la log loss.
-- **Rejetés**, car leur apport est nul ou négatif hors échantillon : avantage domicile/extérieur par équipe (rétréci), forme sur 5 et 10 matchs avec décroissance, repos et distance, contexte (classement, enjeu, derby), prior des promus, profil du championnat.
-- **Absences (blessures et suspensions, API-Football)** : rejetées. Elles dégradent la log loss sur les matchs couverts. De plus, leur date de publication est inconnue, donc elles ne sont utilisables qu'au relevé tardif.
-- **Non testés, faute de données gratuites :** xG (Understat en maintenance), compos historiques, fatigue de coupe d'Europe, changements d'entraîneur. Rien n'a été inventé.
+Combos are ranked by **expected log-growth** of the bankroll, not raw EV. Raw EV favours long, very
+unlikely combos; log-growth penalises them, which is why most proposed combos have 2–3 legs.
+Proposed combos share no leg.
 
-## Règles des propositions (`config.yaml`)
-- **Cote** : au moins 1,50. **Nombre** : 0 à 2 propositions par relevé.
-- **Mise** : Kelly 1/4, plafonnée à 2 € par pari et 4 € par relevé, sur une bankroll de 100 €.
-- **STOP** : à 50 €, l'outil ne propose plus rien.
-- **Combinés désactivés par défaut.** Ils sont réactivables, avec une correction de la probabilité jointe tirée d'un test d'indépendance.
-- **Filtre CLV** : la cote Winamax ou Betclic doit dépasser d'au moins 2 % la cote équitable du consensus du marché (devig power, bookmaker proposé exclu), **et** l'edge du modèle doit être positif.
-- **Rien ne passe** : l'outil affiche « Aucun pari aujourd'hui, mieux vaut ne pas miser ». Il ne force jamais une proposition.
-- **Mode prudent** (`--prudent`) : il affiche à titre informatif les sélections très probables avec leur espérance réelle. Taux de réussite élevé ne veut pas dire gain.
+## Results (synthetic demo league, so they say nothing about real markets)
 
-## Utilisation
-```bash
-pip install -e .                 # Python ≥ 3.11
-git config core.hooksPath .githooks   # active le hook anti-clés
-python -m footpicks.data.build   # construit la base (football-data)
-python -m footpicks today        # relevé des cotes + 0 à 2 propositions
-python -m footpicks lineups      # 40-105 min avant le match : relit les cotes/compos, met à jour ou annule
-python -m footpicks observe      # mode Observation : prédictions du jour, NE PAS MISER ; bilan ✅/❌ et cumul dans settle (docs/TELEGRAM.md §12)
-python -m footpicks confirm      # saisir la cote réellement affichée et ta décision (annule si edge < 0 ou cote < 1,50)
-python -m footpicks settle       # résultats, bankroll, CLV
-python -m footpicks report       # rapport HTML mensuel + go/no-go
-python -m footpicks budget       # crédits/quota restants
-python -m footpicks telegram test   # message de test sur Telegram (poll : lit /pris, /passe, /statut, /aide)
+The demo league has 20 fake teams over 5 seasons. The fake bookmaker knows the true team strengths up to a small
+noise and adds a 6 % margin, which is a realistic setup: a real bookmaker knows more than a model built from results only.
+Four seasons are predicted out of sample (1,470 matches).
+
+**Probability quality (1X2, 870 matches where all models are available):**
+
+| Model | Log loss | Brier |
+|---|---|---|
+| Dixon-Coles | 0.982 | 0.584 |
+| Elo (logistic) | 0.984 | 0.585 |
+| ML calibrated | 1.043 | 0.598 |
+| **Bookmaker, margin removed** | **0.970** | **0.576** |
+| Uniform 1/3 | 1.099 | 0.667 |
+
+Calibration is good (predicted vs observed within a few points per bin, see chart), but the bookmaker is still more accurate.
+The ML layer overfits on this amount of data, and the walk-forward selection correctly keeps Dixon-Coles.
+
+**Betting, research run** (same rules, 1 € flat per ticket, no stop-loss, whole period):
+
+| Tickets | n | ROI | 95 % CI | Hit rate | Hit rate promised by the model |
+|---|---|---|---|---|---|
+| Singles | 439 | **−10.2 %** | [−22.5 %, +2.0 %] | 33.0 % | 42.8 % |
+| Combos | 409 | **−25.1 %** | [−42.6 %, −6.2 %] | 16.9 % | 26.3 % |
+
+**Real run** (100 € bankroll, live rules): the stop-loss triggered after about 7 months, final bankroll 50.00 €, max drawdown 54 %.
+Without a model, betting 1 € on every favourite returns −4.8 %. A 3-favourite combo returns −10.4 %.
+
+### Honest interpretation
+
+- **What works:** the pipeline is leak-free (tested), probabilities are calibrated, and the risk rules hold.
+  The stop-loss capped the loss at exactly 50 €. The 10 € combo ceiling was never reached: the largest Kelly stake was 6.65 €.
+- **What does not:** the model is **less accurate than the bookmaker**. Every "value" bet is therefore mostly a
+  place where the model is *more wrong* than the market. Selecting bets by high EV concentrates exactly those errors.
+  This is the **winner's curse**: displayed EV +16 % for singles, actual −10 %.
+- **Why combos are worse:** the margin and the model error are paid on every leg and multiply. Combos lose
+  significantly: the whole 95 % interval is below zero.
+- **Why beating bookmakers durably is very hard:** closing odds aggregate the information of the whole market
+  (injuries, line-ups, sharp money). Bookmakers keep a 5–15 % margin and limit winning accounts. A results-only model
+  has strictly less information. The academic evidence is the same: closing lines are close to efficient, and
+  public models rarely beat them after the margin is paid.
+- **The right test before real money:** at least 150 tracked tickets with a positive **closing line value**
+  (you got better odds than the closing price) *and* a 95 % ROI interval above 0. A backtest alone is never enough.
+
+## Use on real data
+
+1. Download season files from <https://www.football-data.co.uk/data.php> **yourself** (e.g. `E0.csv` for the
+   Premier League, `F1.csv` for Ligue 1) into `data/raw/`. This project never scrapes the site.
+2. `python -m footpicks backtest` (optionally `--league E0`) writes `reports/backtest.md` and charts.
+3. For upcoming matches, write two small CSVs (templates in [`examples/`](examples/)):
+   - `fixtures.csv`: `date, league, home, away` (team names spelled as in football-data);
+   - `odds.csv`: `date, league, home, away, market, selection, odds`, typed from your bookmaker.
+     A market is only evaluated if **all** its selections are priced (needed to remove the margin).
+4. `python -m footpicks today --fixtures examples/fixtures_example.csv --odds examples/odds_example.csv`
+5. Record what you actually bet in `data/ledger.csv` (`date, kind, description, stake, odds, result` with
+   result `won`/`lost`/`pending`). The bankroll, the weekly loss and the stop-loss are read from it.
+   `python -m footpicks status` shows the limits.
+
+### Data dictionary
+
+| Column | Meaning | If missing |
+|---|---|---|
+| `date`, `league`, `season` | kick-off date, football-data code (E0, F1, SP1, D1, I1), season `2425` | row dropped / inferred |
+| `home`, `away` | team names as written by the source | row dropped |
+| `hg`, `ag` | full-time goals (NaN = upcoming) | upcoming match |
+| `hs`, `as_`, `hst`, `ast` | shots, shots on target | NaN, shot features ignored by the imputer |
+| odds `market`, `selection`, `odds`, `bookmaker` | decimal odds, Bet365 then Pinnacle then market average | market skipped |
+
+**Not available for free here, and never invented:** xG, line-ups, injuries, weather, historical odds for
+double chance, BTTS and O/U 1.5/3.5. The model computes those markets, but value can only be measured when *you*
+provide the odds.
+
+## Project structure
+
 ```
-**Telegram** : les propositions (match, pari en clair, cote mini, MISE en €) arrivent sur ton téléphone, et tu réponds
-`/pris 2,10 12` ou `/passe 12`. Pas à pas pour un débutant qui a déjà un bot : [`docs/TELEGRAM.md`](docs/TELEGRAM.md).
-L'outil n'envoie que des propositions : il ne mise jamais à ta place.
-**Automatisation** : voir [`scripts/windows/INSTALL_WINDOWS.md`](scripts/windows/INSTALL_WINDOWS.md) pour le Planificateur de tâches Windows, ou [`.github/workflows/footpicks.yml`](.github/workflows/footpicks.yml) pour GitHub Actions (today mardi et vendredi 13:05, relecture et réponses Telegram toutes les heures, settle vers
-23:35, rapport le 1er du mois ; ≤ 63 crédits The Odds API par mois), avec les clés dans les Secrets du dépôt
-(`ODDS_API_KEY`, `API_FOOTBALL_KEY`, `SPORTMONKS_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`). Les deux refusent tout dépassement de quota.
-
-### Clés d'API (fichier `.env`, jamais commité)
-Créer un fichier `.env` à la racine du projet, à côté de `config.yaml`, en partant du modèle `.env.example` :
+src/footpicks/
+  data.py         football-data loader, synthetic demo league, data checks
+  markets.py      market definitions, settlement, probabilities from a score matrix
+  elo.py          leak-free Elo ratings
+  dixon_coles.py  Dixon-Coles with time decay (analytic gradient)
+  features.py     pre-match form features (strictly past data)
+  ml.py           logistic regression + isotonic/Platt calibration
+  pipeline.py     walk-forward predictions (used by backtest AND live tool)
+  value.py        margin removal, edge, EV, Kelly, confidence
+  tickets.py      value selections, singles, combos
+  risk.py         risk manager (caps, limits, stop-loss)
+  backtest.py     metrics, calibration, betting simulation, baselines
+  report.py       Markdown output and charts
+  cli.py          demo | backtest | today | status
+tests/            maths, risk rules, combos, loader, anti-leakage, end-to-end
+notebooks/        walkthrough notebook
+examples/         templates for fixtures and odds
 ```
-API_FOOTBALL_KEY=<votre clé API-Football>
-ODDS_API_KEY=<votre clé The Odds API>
-TELEGRAM_BOT_TOKEN=<jeton de ton bot, facultatif>
-TELEGRAM_CHAT_ID=<ton chat_id, facultatif>
-```
-- **API-Football** (offre gratuite, 100 requêtes par jour, budget 90) : compos, blessures, matchs du jour.
-- **The Odds API** (offre gratuite, 500 crédits par mois, budget 450) : cotes Winamax, Betclic et Pinnacle, relevés horodatés.
-- **Sportmonks** (offre Football FREE, 180 appels/heure, budget 150/h) : compos officielles et titulaires habituels absents, **affichés seulement** (ils ne changent pas les probas). Couverture actuelle : **Premier League et Bundesliga**, ligues *tournantes* relues chaque jour par `/leagues`. Crée le secret GitHub `SPORTMONKS_API_TOKEN`, puis lance la commande manuelle `sportmonks-test` (voir [`docs/TELEGRAM.md`](docs/TELEGRAM.md#11-compos-officielles-avec-sportmonks)). Sans jeton : repli sur API-Football, puis « compo : inconnue ».
-- `scripts/check_secrets.py` (test pytest et hook pre-commit) refuse tout commit qui contient une clé.
 
-### Tests
-```bash
-PYTHONPATH=src python -m pytest tests -q        # FOOTPICKS_SLOW=1 pour les tests d'audit lents
-```
-Ils couvrent l'anti-fuite (perturbation, troncature, horloge), les règles de mise, l'équivalence entre le live et le backtest, les quotas, la détection de clés et les tests d'audit.
+## Limits
 
-## Limites connues
-- **xG** : Understat est en maintenance, donc 0 % de couverture.
-- **API-Football** : l'offre gratuite ne couvre que 2022-2024, et le compte utilisé a été suspendu pendant les essais. Compos historiques : 0 %. Blessures : environ 16 % des matchs.
-- **Cotes historiques Winamax et Betclic** : elles n'existent pas, donc la simulation suppose 6,5 % de marge, ce qui est optimiste. En direct, The Odds API ne publie pas leur plus/moins 2,5.
-- **Pinnacle** : il disparaît de football-data à la mi-janvier 2026. Le repli se fait alors sur la moyenne du marché.
-- **Heure du relevé** : les cotes « d'ouverture » de football-data sont relevées à une heure approximative (vendredi ou mardi).
-- **Données de football-data.co.uk** : la source autorise tous les robots, mais son robots.txt bloque nommément les robots d'IA. Les CSV ont été téléchargés une fois par le script du projet. Pour respecter strictement cette règle, télécharge-les toi-même dans `data/raw/football_data/`.
+- Synthetic results only in this repository: real-data results depend on files you download.
+- Combo probability assumes independence between different matches. That is reasonable, but not exact.
+- Only half-goal Asian lines (no push handling for whole and quarter lines).
+- football-data odds are taken shortly before kick-off, not at the time you would bet.
+- The `today` command replays the whole history walk-forward: it is slow on many seasons, but consistent with the backtest.
 
-## ⚠️ Avertissement sur les jeux d'argent
-Les paris sportifs comportent un risque réel de perte. Le marché est efficient, et cet outil ne démontre **aucun** avantage. Ne mise que ce que tu peux perdre, uniquement sur des **sites agréés par l'ANJ**, et jamais pour te refaire. Si le jeu devient un problème : **Joueurs Info Service, 09 74 75 13 13** (appel non surtaxé), joueurs-info-service.fr. Interdit aux mineurs.
+## Possible improvements
+
+- **xG** (shots-based expected goals) instead of goals in the strength estimates: the largest known gain.
+- **Line-ups and injuries** close to kick-off (paid APIs), and weather.
+- **Bayesian hierarchical model** (PyMC) with partial pooling and full uncertainty on team strengths, so that
+  stakes shrink when the model is unsure.
+- **Closing line value** tracking: compare your odds to the closing odds, the best early indicator of skill.
+- Correlated same-match combos via the joint score matrix (e.g. home win + over 2.5).
+- Gradient boosting (LightGBM) once richer features exist. Other sports with Elo-style ratings (tennis, basketball).
+
+## Disclaimer
+
+This software is for education and research. It does not give financial or betting advice and guarantees nothing.
+No pick is safe and no accumulator is guaranteed. Simulate first. Use real money only if you can afford to lose
+all of it, only on licensed sites (ANJ in France), and never to win back losses.

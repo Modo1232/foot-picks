@@ -1,0 +1,43 @@
+# foot-picks configuration. Copy to config.yaml and edit.
+# This file contains NO secrets. API keys (if any) go in environment variables, never here.
+
+data:
+  # Folder with football-data.co.uk CSV files you downloaded yourself (E0.csv, F1.csv, ...).
+  raw_dir: data/raw
+  # Demo mode: synthetic league generated locally (no download, no API key).
+  demo_seed: 42
+
+model:
+  dc_half_life_days: 180      # Dixon-Coles time decay: a match 180 days old weighs half as much
+  dc_max_goals: 10            # score matrix size (0..10 goals per team)
+  elo_k: 20
+  elo_home_adv: 60            # Elo points
+  ml_enabled: true            # logistic regression stacked on Dixon-Coles + Elo + form
+  calibration: isotonic       # isotonic | platt | none
+  min_train_matches: 600      # below this, the ML layer is skipped (not enough data)
+
+value:
+  devig_method: power         # proportional | power
+  min_ev_single: 0.05         # single bet only if EV > 5 %
+  min_ev_leg: 0.02            # a combo leg must itself have EV > 2 %
+  min_ev_combo: 0.05          # combo only if total EV > 5 %
+  min_odds_leg: 1.20
+  max_odds_leg: 4.00          # long shots are where model error is largest
+  max_edge: 0.10              # edge > 10 points = probably model error -> excluded, flagged
+
+combos:
+  min_legs: 2
+  max_legs: 5
+  max_combos_per_day: 3
+  allow_same_match: false     # correlation is NOT modelled -> same-match legs forbidden
+
+risk:
+  bankroll: 100.0             # EUR, simulation or real money you can afford to lose entirely
+  kelly_fraction: 0.25        # quarter Kelly
+  max_stake_single_pct: 0.02  # 2 % of current bankroll per single
+  max_stake_combo_eur: 10.0   # hard ceiling per combo (user choice). Kelly usually gives far less.
+  max_stake_combo_pct: 0.10   # and never more than 10 % of CURRENT bankroll
+  max_daily_stake_eur: 20.0
+  max_weekly_loss_eur: 30.0   # pause until next week once reached
+  stop_loss_bankroll: 50.0    # below 50 EUR: tool stops proposing anything
+  min_stake_eur: 0.10         # below this, the bet is not worth placing -> skipped

@@ -1,146 +1,90 @@
-"""Utilitaires de marché : marge implicite, probabilités sans marge (devig), double chance.
+"""Betting markets: names, settlement and probabilities derived from a score matrix.
 
-Toutes les fonctions sont vectorisées : on accepte
-- une liste de cotes d'un seul match, ex. ``[2.10, 3.40, 3.60]`` -> tableau (k,) ;
-- un tableau / DataFrame (n, k) (une ligne par match) -> tableau (n, k) ;
-- une liste / un tuple de colonnes, ex. ``(df.ps_h, df.ps_d, df.ps_a)`` -> tableau (n, k).
-
-Une ligne contenant une cote manquante, infinie ou <= 1 donne NaN partout.
+Every market is a (market, selection) pair, e.g. ("1X2", "H") or ("OU2.5", "O").
+Only half-goal lines are supported (OU1.5/2.5/3.5, AH -1.5/-0.5/+0.5/+1.5) so that no bet can
+"push" (be refunded). Whole and quarter Asian lines would need push handling: not implemented.
 """
 from __future__ import annotations
 
-import logging
-from collections.abc import Sequence
-from typing import Literal
-
 import numpy as np
-import pandas as pd
 
-log = logging.getLogger("footpicks.markets")
-
-Method = Literal["proportional", "power", "shin"]
-_N_ITER = 80  # itérations de bissection (précision ~1e-20 sur l'intervalle de recherche)
-
-
-def _as_2d(odds: Sequence | np.ndarray | pd.DataFrame) -> tuple[np.ndarray, bool]:
-    """Convertit l'entrée en tableau (n, k). Renvoie aussi un drapeau « entrée 1D »."""
-    if isinstance(odds, pd.DataFrame):
-        return odds.to_numpy(dtype=float), False
-    if isinstance(odds, (list, tuple)) and len(odds) > 0 and np.ndim(odds[0]) >= 1:
-        return np.column_stack([np.asarray(o, dtype=float) for o in odds]), False
-    arr = np.asarray(odds, dtype=float)
-    if arr.ndim == 1:
-        return arr[None, :], True
-    if arr.ndim != 2:
-        raise ValueError(f"cotes de dimension {arr.ndim} non supportée")
-    return arr, False
+MARKETS: dict[str, tuple[str, ...]] = {
+    "1X2": ("H", "D", "A"),
+    "DC": ("1X", "12", "X2"),
+    "OU1.5": ("O", "U"),
+    "OU2.5": ("O", "U"),
+    "OU3.5": ("O", "U"),
+    "BTTS": ("Y", "N"),
+    "AH-1.5": ("H", "A"),   # line is the HOME handicap: home -1.5 vs away +1.5
+    "AH-0.5": ("H", "A"),
+    "AH+0.5": ("H", "A"),
+    "AH+1.5": ("H", "A"),
+}
 
 
-def _implied(arr: np.ndarray) -> np.ndarray:
-    """1/cote, avec NaN sur toute la ligne si une cote est invalide."""
-    with np.errstate(divide="ignore", invalid="ignore"):
-        q = 1.0 / arr
-    bad = ~np.isfinite(arr) | (arr <= 1.0)
-    q[bad.any(axis=1)] = np.nan
-    return q
+def label(market: str, selection: str, home: str, away: str) -> str:
+    """Human-readable label of a selection."""
+    if market == "1X2":
+        return {"H": f"{home} win", "D": "Draw", "A": f"{away} win"}[selection]
+    if market == "DC":
+        return {"1X": f"{home} or draw", "12": "No draw", "X2": f"{away} or draw"}[selection]
+    if market.startswith("OU"):
+        return f"{'Over' if selection == 'O' else 'Under'} {market[2:]} goals"
+    if market == "BTTS":
+        return "Both teams score" if selection == "Y" else "Not both teams score"
+    if market.startswith("AH"):
+        line = float(market[2:])
+        if selection == "H":
+            return f"{home} {line:+g} (Asian handicap)"
+        return f"{away} {-line:+g} (Asian handicap)"
+    raise ValueError(market)
 
 
-def implied_margin(odds: Sequence | np.ndarray | pd.DataFrame) -> np.ndarray | float:
-    """Marge (overround) du bookmaker : somme(1/cote) - 1."""
-    arr, one = _as_2d(odds)
-    m = np.sum(_implied(arr), axis=1) - 1.0
-    return float(m[0]) if one else m
+def settle(market: str, selection: str, hg: int, ag: int) -> bool:
+    """True if the selection wins given the final score (hg, ag)."""
+    total, diff = hg + ag, hg - ag
+    if market == "1X2":
+        return {"H": diff > 0, "D": diff == 0, "A": diff < 0}[selection]
+    if market == "DC":
+        return {"1X": diff >= 0, "12": diff != 0, "X2": diff <= 0}[selection]
+    if market.startswith("OU"):
+        line = float(market[2:])
+        return total > line if selection == "O" else total < line
+    if market == "BTTS":
+        both = hg > 0 and ag > 0
+        return both if selection == "Y" else not both
+    if market.startswith("AH"):
+        line = float(market[2:])
+        return (diff + line > 0) if selection == "H" else (diff + line < 0)
+    raise ValueError(market)
 
 
-def _power(q: np.ndarray) -> np.ndarray:
-    """Méthode « power » : p_i = q_i^c avec c tel que somme(p) = 1 (bissection vectorisée)."""
-    ok = ~np.isnan(q).any(axis=1)
-    lo = np.full(q.shape[0], 0.05)
-    hi = np.full(q.shape[0], 20.0)
-    qq = np.where(ok[:, None], q, 0.5)
-    for _ in range(_N_ITER):
-        c = 0.5 * (lo + hi)
-        s = np.sum(qq ** c[:, None], axis=1)
-        # somme décroissante en c (q < 1) : s > 1 -> il faut un c plus grand
-        lo = np.where(s > 1.0, c, lo)
-        hi = np.where(s > 1.0, hi, c)
-    c = 0.5 * (lo + hi)
-    p = qq ** c[:, None]
-    p = p / p.sum(axis=1, keepdims=True)
-    p[~ok] = np.nan
-    return p
+def probs_from_matrix(m: np.ndarray) -> dict[tuple[str, str], float]:
+    """All market probabilities from a score matrix m[i, j] = P(home i goals, away j goals)."""
+    n = m.shape[0]
+    i, j = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+    diff, total = i - j, i + j
+    p = lambda mask: float(m[mask].sum())  # noqa: E731
+    out: dict[tuple[str, str], float] = {}
+    h, d, a = p(diff > 0), p(diff == 0), p(diff < 0)
+    out.update({("1X2", "H"): h, ("1X2", "D"): d, ("1X2", "A"): a})
+    out.update({("DC", "1X"): h + d, ("DC", "12"): h + a, ("DC", "X2"): d + a})
+    for line in (1.5, 2.5, 3.5):
+        over = p(total > line)
+        out[(f"OU{line}", "O")], out[(f"OU{line}", "U")] = over, 1 - over
+    btts = p((i > 0) & (j > 0))
+    out[("BTTS", "Y")], out[("BTTS", "N")] = btts, 1 - btts
+    for line in (-1.5, -0.5, 0.5, 1.5):
+        home_cover = p(diff + line > 0)
+        out[(f"AH{line:+g}", "H")], out[(f"AH{line:+g}", "A")] = home_cover, 1 - home_cover
+    return out
 
 
-def _shin(q: np.ndarray) -> np.ndarray:
-    """Méthode de Shin (1993) : proportion z de parieurs initiés, résolue par bissection.
-
-    p_i(z) = (sqrt(z^2 + 4 (1-z) q_i^2 / Q) - z) / (2 (1-z)), Q = somme(q) ; on cherche somme(p) = 1.
-    Si Q <= 1 (pas de marge), on revient à la normalisation proportionnelle.
-    """
-    ok = ~np.isnan(q).any(axis=1)
-    qq = np.where(ok[:, None], q, 0.5)
-    Q = qq.sum(axis=1, keepdims=True)
-
-    def probs(z: np.ndarray) -> np.ndarray:
-        z = z[:, None]
-        return (np.sqrt(z**2 + 4.0 * (1.0 - z) * qq**2 / Q) - z) / (2.0 * (1.0 - z))
-
-    lo = np.zeros(q.shape[0])
-    hi = np.full(q.shape[0], 0.5)
-    for _ in range(_N_ITER):
-        z = 0.5 * (lo + hi)
-        s = probs(z).sum(axis=1)
-        lo = np.where(s > 1.0, z, lo)
-        hi = np.where(s > 1.0, hi, z)
-    p = probs(0.5 * (lo + hi))
-    p = p / p.sum(axis=1, keepdims=True)  # corrige l'erreur résiduelle de bissection
-    no_margin = (Q[:, 0] <= 1.0)
-    p[no_margin] = qq[no_margin] / Q[no_margin]
-    p[~ok] = np.nan
-    return p
-
-
-def devig(odds: Sequence | np.ndarray | pd.DataFrame, method: Method = "proportional") -> np.ndarray:
-    """Probabilités sans marge à partir de cotes décimales.
-
-    method :
-      - ``"proportional"`` (défaut, cf. contrat) : p_i = (1/o_i) / somme(1/o) ;
-      - ``"power"`` : p_i = (1/o_i)^c, retire plus de marge sur les outsiders (biais favori-outsider) ;
-      - ``"shin"`` : modèle de Shin (initiés), effet similaire à « power ».
-    """
-    arr, one = _as_2d(odds)
-    q = _implied(arr)
-    if method == "proportional":
-        p = q / q.sum(axis=1, keepdims=True)
-    elif method == "power":
-        p = _power(q)
-    elif method == "shin":
-        p = _shin(q)
-    else:
-        raise ValueError(f"méthode de devig inconnue : {method!r}")
-    return p[0] if one else p
-
-
-def double_chance_probs(p_1x2: Sequence | np.ndarray | pd.DataFrame) -> np.ndarray:
-    """Probas 1X2 (n, 3) -> probas double chance (n, 3) dans l'ordre (1X, X2, 12)."""
-    p, one = _as_2d(p_1x2)
-    if p.shape[1] != 3:
-        raise ValueError("p_1x2 doit avoir 3 colonnes (H, D, A)")
-    out = np.column_stack([p[:, 0] + p[:, 1], p[:, 1] + p[:, 2], p[:, 0] + p[:, 2]])
-    return out[0] if one else out
-
-
-def fair_odds(probs: np.ndarray | float, margin: float = 0.0) -> np.ndarray | float:
-    """Cote = 1 / (p × (1 + marge)). marge = 0 -> cote équitable."""
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return 1.0 / (np.asarray(probs, dtype=float) * (1.0 + margin))
-
-
-def double_chance_odds(
-    odds_1x2: Sequence | np.ndarray | pd.DataFrame,
-    margin: float = 0.0,
-    method: Method = "proportional",
-) -> np.ndarray:
-    """Cotes double chance (1X, X2, 12) dérivées des cotes 1X2 : devig puis 1/(p (1+marge))."""
-    p = devig(odds_1x2, method=method)
-    return fair_odds(double_chance_probs(p), margin)
+def probs_from_1x2(ph: float, pd: float, pa: float) -> dict[tuple[str, str], float]:
+    """1X2 and markets that depend only on 1X2 (double chance, AH +-0.5)."""
+    return {
+        ("1X2", "H"): ph, ("1X2", "D"): pd, ("1X2", "A"): pa,
+        ("DC", "1X"): ph + pd, ("DC", "12"): ph + pa, ("DC", "X2"): pd + pa,
+        ("AH-0.5", "H"): ph, ("AH-0.5", "A"): pd + pa,
+        ("AH+0.5", "H"): ph + pd, ("AH+0.5", "A"): pa,
+    }
