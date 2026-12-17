@@ -11,3 +11,5 @@ data/ledger.csv
 reports/*
 !reports/.gitkeep
 !reports/demo_*
+!reports/daily/
+data/fixtures/

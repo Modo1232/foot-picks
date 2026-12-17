@@ -1,0 +1,48 @@
+name: daily-analysis
+# Runs every morning: downloads football-data.co.uk files, computes probabilities for every
+# upcoming match and market, records proposals in the paper ledger, settles past ones, commits
+# the report and (optionally) sends it on Telegram. It NEVER places a bet.
+# Scheduled workflows only run on the default branch (main).
+on:
+  schedule:
+    - cron: "17 7 * * *"      # 07:17 UTC = 08:17 Paris (winter)
+  workflow_dispatch: {}       # "Run workflow" button for a manual run
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-analysis
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Restore downloaded CSV files (past seasons are never downloaded twice)
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/raw
+            data/fixtures
+          key: fd-${{ github.run_id }}
+          restore-keys: fd-
+      - run: pip install -r requirements.txt && pip install -e .
+      - name: Daily analysis
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m footpicks auto
+      - name: Commit report and paper ledger
+        run: |
+          git config user.name "foot-picks-bot"
+          git config user.email "foot-picks-bot@users.noreply.github.com"
+          git add reports/daily data/paper_ledger.csv
+          git diff --cached --quiet || git commit -m "Daily analysis $(date -u +%F)"
+          git push

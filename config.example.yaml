@@ -41,3 +41,17 @@ risk:
   max_weekly_loss_eur: 30.0   # pause until next week once reached
   stop_loss_bankroll: 50.0    # below 50 EUR: tool stops proposing anything
   min_stake_eur: 0.10         # below this, the bet is not worth placing -> skipped
+
+auto:                         # python -m footpicks auto (daily run, GitHub Actions or your PC)
+  leagues: [E0, F1, SP1, D1, I1]   # Premier League, Ligue 1, Liga, Bundesliga, Serie A
+  history_seasons: 3          # current season + 2 previous ones
+  horizon_days: 3             # analyse matches from today to today + 3 days
+  replay_days: 365            # walk-forward replay before today (trains the ML layer honestly)
+  refresh_hours: 12           # current season / fixtures re-downloaded at most every 12 h
+  min_seconds_between_requests: 3
+  fixtures_path: data/fixtures/fixtures.csv
+  paper_ledger: data/paper_ledger.csv
+  report_dir: reports/daily
+  info_combo_legs: 3          # "most likely combo of the day", information only (stake 0)
+  min_odds_info: 1.30         # proposals below 1.30 are not shown as the match proposal
+  go_no_go_tickets: 150       # paper tickets with a stake before any real-money decision

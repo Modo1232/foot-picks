@@ -50,12 +50,12 @@ def make_match_id(league: str, date: pd.Timestamp, home: str, away: str) -> str:
 def load_football_data_csv(path: str | Path, league: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Parse one football-data.co.uk season file into (matches, odds).
 
-    Download the files yourself from https://www.football-data.co.uk (respect their terms):
-    this project never scrapes the site.
+    Files come from https://www.football-data.co.uk, downloaded by you or by sources.py
+    (a few files, at most once a day, no scraping of HTML pages).
     """
-    raw = pd.read_csv(path, encoding="latin-1")
-    raw = raw.dropna(subset=["Date", "HomeTeam", "AwayTeam"])
-    league = league or str(raw["Div"].iloc[0])
+    raw = _read_fd(path)
+    # One file can mix leagues (football-data fixtures.csv): the league is read per row.
+    leagues = raw["Div"].astype(str).str.strip() if league is None and "Div" in raw else pd.Series(league or "UNK", index=raw.index)
     dates = pd.to_datetime(raw["Date"], dayfirst=True, errors="coerce")
     raw = raw.assign(_date=dates).dropna(subset=["_date"])
 
@@ -64,14 +64,14 @@ def load_football_data_csv(path: str | Path, league: str | None = None) -> tuple
 
     m = pd.DataFrame({
         "date": raw["_date"].dt.normalize(),
-        "league": league,
+        "league": leagues,
         "home": raw["HomeTeam"].str.strip(),
         "away": raw["AwayTeam"].str.strip(),
         "hg": col("FTHG"), "ag": col("FTAG"),
         "hs": col("HS"), "as_": col("AS"), "hst": col("HST"), "ast": col("AST"),
     })
     m["season"] = m["date"].map(_season_from_date)
-    m["match_id"] = [make_match_id(league, d, h, a) for d, h, a in zip(m["date"], m["home"], m["away"])]
+    m["match_id"] = [make_match_id(lg, d, h, a) for lg, d, h, a in zip(m["league"], m["date"], m["home"], m["away"])]
 
     rows = []
     for idx, mid in zip(raw.index, m["match_id"]):
@@ -96,6 +96,37 @@ def load_football_data_csv(path: str | Path, league: str | None = None) -> tuple
                     break
     odds = pd.DataFrame(rows, columns=["match_id", "market", "selection", "odds", "bookmaker"])
     return m[MATCH_COLS].reset_index(drop=True), odds
+
+
+def _read_fd(path: str | Path) -> pd.DataFrame:
+    """Read a football-data CSV; tolerant to a UTF-8 byte-order mark and stray spaces."""
+    raw = pd.read_csv(path, encoding="latin-1")
+    raw.columns = [str(c).replace("ï»¿", "").replace("\ufeff", "").strip() for c in raw.columns]
+    return raw.dropna(subset=["Date", "HomeTeam", "AwayTeam"])
+
+
+def load_closing_odds(path: str | Path) -> pd.DataFrame:
+    """Closing odds (columns B365C*, PSC*, AvgC*) for 1X2 and over/under 2.5, long format.
+
+    Used to measure closing line value (CLV): did we get better odds than the final price?
+    """
+    raw = _read_fd(path)
+    dates = pd.to_datetime(raw["Date"], dayfirst=True, errors="coerce").dt.normalize()
+    league = raw["Div"].astype(str).str.strip()
+    rows = []
+    for i in raw.index:
+        if pd.isna(dates[i]):
+            continue
+        mid = make_match_id(league[i], dates[i], str(raw.at[i, "HomeTeam"]).strip(), str(raw.at[i, "AwayTeam"]).strip())
+        for market, cols in (("1X2", {"H": "{b}CH", "D": "{b}CD", "A": "{b}CA"}),
+                             ("OU2.5", {"O": "{b}C>2.5", "U": "{b}C<2.5"})):
+            for b in ("B365", "PS", "Avg"):
+                names = {s_: c.format(b="P" if (b == "PS" and market == "OU2.5") else b) for s_, c in cols.items()}
+                vals = {s_: pd.to_numeric(raw.at[i, n], errors="coerce") if n in raw else np.nan for s_, n in names.items()}
+                if all(pd.notna(v) and v > 1 for v in vals.values()):
+                    rows += [(mid, market, s_, float(v)) for s_, v in vals.items()]
+                    break
+    return pd.DataFrame(rows, columns=["match_id", "market", "selection", "close_odds"])
 
 
 def load_folder(folder: str | Path) -> tuple[pd.DataFrame, pd.DataFrame]:

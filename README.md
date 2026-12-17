@@ -16,7 +16,8 @@ margin-free value detection, and risk-managed singles and accumulators (combos).
 ```bash
 pip install -r requirements.txt && pip install -e .
 python -m footpicks demo            # synthetic league: honest backtest + tickets for the last round
-python -m pytest                    # 26 tests, including anti-leakage tests
+python -m footpicks auto --demo     # the daily automatic run, on the synthetic league
+python -m pytest                    # 32 tests, including anti-leakage tests
 ```
 
 The demo writes [`reports/demo_backtest.md`](reports/demo_backtest.md),
@@ -109,10 +110,30 @@ Without a model, betting 1 € on every favourite returns −4.8 %. A 3-favourit
 - **The right test before real money:** at least 150 tracked tickets with a positive **closing line value**
   (you got better odds than the closing price) *and* a 95 % ROI interval above 0. A backtest alone is never enough.
 
-## Use on real data
+## Automatic daily run (`python -m footpicks auto`)
 
-1. Download season files from <https://www.football-data.co.uk/data.php> **yourself** (e.g. `E0.csv` for the
-   Premier League, `F1.csv` for Ligue 1) into `data/raw/`. This project never scrapes the site.
+Every morning, without any action from you:
+
+1. **Data**: downloads the football-data.co.uk results of the last 3 seasons (past seasons only once) and
+   `fixtures.csv` (upcoming matches + odds) for Premier League, Ligue 1, Liga, Bundesliga and Serie A, at most every 12 h.
+2. **Probabilities for every match and every market** in the next 3 days (1X2, double chance, O/U 1.5/2.5/3.5,
+   BTTS, Asian handicap), from the same walk-forward model as the backtest.
+3. **One proposal per match**: the best-EV priced selection. It is marked `VALUE` (EV above the threshold) or `INFO`
+   (no value, do not bet). It is marked `NO ODDS` when the match has no odds: then only the probability is shown.
+   Every day it also shows the **most likely combo** with its probability of losing and its EV, as information only.
+4. **Tickets with a stake** only when there is value, within the risk limits. Otherwise: "no ticket today".
+5. **Paper tracking**: every proposal is written to [`data/paper_ledger.csv`](data/paper_ledger.csv). It is settled
+   with the real results and the **closing line value** (did we beat the closing odds?). Progress towards the
+   150-ticket real-money decision is shown in every report.
+6. **Report** in [`reports/daily/latest.md`](reports/daily/) (French) and, optionally, on **Telegram**.
+
+GitHub Actions runs it at 07:17 UTC ([`.github/workflows/daily.yml`](.github/workflows/daily.yml)) and commits the
+report and the paper ledger. Step-by-step setup (in French): [`docs/AUTOMATISATION.md`](docs/AUTOMATISATION.md).
+
+## Use on real data (manual)
+
+1. Season files from <https://www.football-data.co.uk/data.php> go in `data/raw/` (`auto` downloads them; or put
+   them there yourself). Only the published CSV files are fetched, never HTML pages.
 2. `python -m footpicks backtest` (optionally `--league E0`) writes `reports/backtest.md` and charts.
 3. For upcoming matches, write two small CSVs (templates in [`examples/`](examples/)):
    - `fixtures.csv`: `date, league, home, away` (team names spelled as in football-data);
@@ -153,7 +174,11 @@ src/footpicks/
   risk.py         risk manager (caps, limits, stop-loss)
   backtest.py     metrics, calibration, betting simulation, baselines
   report.py       Markdown output and charts
-  cli.py          demo | backtest | today | status
+  sources.py      polite download of football-data CSV files (cached, rate-limited)
+  daily.py        daily analysis: all matches x all markets, proposals, reports (FR)
+  paper.py        paper ledger: record, settle, CLV, go/no-go progress
+  notify.py       optional Telegram message
+  cli.py          demo | backtest | today | status | auto
 tests/            maths, risk rules, combos, loader, anti-leakage, end-to-end
 notebooks/        walkthrough notebook
 examples/         templates for fixtures and odds
@@ -166,6 +191,8 @@ examples/         templates for fixtures and odds
 - Only half-goal Asian lines (no push handling for whole and quarter lines).
 - football-data odds are taken shortly before kick-off, not at the time you would bet.
 - The `today` command replays the whole history walk-forward: it is slow on many seasons, but consistent with the backtest.
+- `fixtures.csv` only carries 1X2, O/U 2.5 and one Asian line: the other markets get probabilities, but no EV.
+- football-data updates `fixtures.csv` a few times a week. A match added late may be missed by the morning run.
 
 ## Possible improvements
 

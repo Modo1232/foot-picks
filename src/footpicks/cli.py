@@ -5,6 +5,10 @@ python -m footpicks backtest [--data-dir D]   honest backtest on your football-d
 python -m footpicks today --fixtures F --odds O [--data-dir D]
                                               tickets for upcoming matches (odds typed by you)
 python -m footpicks status                    bankroll and limits from data/ledger.csv
+python -m footpicks auto [--demo] [--offline] [--no-telegram]
+                                              daily automatic run: download data, probabilities
+                                              for every match and market, proposals, paper
+                                              tracking, report in reports/daily/, Telegram
 
 The tool NEVER places a bet. It prints analyses; you decide, on a licensed site, or not at all.
 """
@@ -132,6 +136,66 @@ def cmd_status(args, cfg) -> None:
     print(DISCLAIMER)
 
 
+def cmd_auto(args, cfg) -> None:
+    from . import daily, paper
+    from .data import load_closing_odds, load_football_data_csv
+    from .notify import send_telegram, telegram_configured
+    from .sources import update_fixtures, update_history
+
+    a = cfg["auto"]
+    today = pd.Timestamp(args.date) if args.date else pd.Timestamp.today().normalize()
+    if args.demo:
+        print("DEMO: synthetic league, fake odds. Nothing here is real.")
+        m, odds = make_demo_data(seed=cfg["data"]["demo_seed"])
+        history = m[m["hg"].notna()]
+        fixtures = m[m["hg"].isna()]
+        today = fixtures["date"].min()
+        close = None
+        ledger_path = ROOT / "data" / "demo" / "paper_ledger.csv"
+        report_dir = ROOT / "reports" / "demo_daily"
+    else:
+        raw = ROOT / cfg["data"]["raw_dir"]
+        fx_path = ROOT / a["fixtures_path"]
+        if not args.offline:
+            print("Updating data from football-data.co.uk...")
+            update_history(raw, a["leagues"], today, a["history_seasons"], a["refresh_hours"],
+                           a["min_seconds_between_requests"])
+            update_fixtures(fx_path, a["refresh_hours"], a["min_seconds_between_requests"])
+        history, hist_odds = load_folder(raw)
+        history = history[history["league"].isin(a["leagues"])]
+        close = pd.concat([load_closing_odds(f) for f in sorted(raw.glob("*.csv"))], ignore_index=True)
+        if not fx_path.exists():
+            raise SystemExit(f"No fixtures file at {fx_path}: run without --offline once.")
+        fixtures, odds = load_football_data_csv(fx_path)
+        horizon = today + pd.Timedelta(days=a["horizon_days"])
+        fixtures = fixtures[fixtures["league"].isin(a["leagues"]) & (fixtures["date"] >= today)
+                            & (fixtures["date"] <= horizon) & ~fixtures["match_id"].isin(history["match_id"])]
+        fixtures = fixtures.assign(hg=float("nan"), ag=float("nan"))
+        ledger_path, report_dir = ROOT / a["paper_ledger"], ROOT / a["report_dir"]
+    played = history.dropna(subset=["hg"]).set_index("match_id")[["hg", "ag"]]
+    led = paper.load(ledger_path)
+    led, n_settled = paper.settle_pending(led, played, close, today)
+    risk = paper.risk_state(led, cfg, today)
+    print(f"{len(fixtures)} upcoming matches; {n_settled} paper tickets settled; paper bankroll {risk.bankroll:.2f} EUR")
+    if len(fixtures):
+        out = daily.analyse(history, fixtures, odds, cfg, risk, today)
+    else:
+        out = {"n_fixtures": 0, "n_predicted": 0, "matches": [], "tickets": [], "info_combo": None,
+               "blocked": risk.blocked(), "model": "n/a"}
+    led, n_added = paper.record(led, out["tickets"] + paper.info_tickets(out), today)
+    paper.save(led, ledger_path)
+    summ = paper.summary(led, cfg)
+    md = daily.render_markdown(out, today, risk, summ)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / f"{today:%Y-%m-%d}.md").write_text(md, encoding="utf-8")
+    (report_dir / "latest.md").write_text(md, encoding="utf-8")
+    print(md)
+    print(f"{n_added} new paper tickets recorded in {ledger_path}. Report: {report_dir / 'latest.md'}")
+    if not args.no_telegram and telegram_configured():
+        sent = send_telegram(daily.render_telegram(out, today, risk))
+        print("Telegram:", "sent" if sent else "FAILED")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="footpicks", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -146,7 +210,13 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--odds", required=True)
     t.add_argument("--data-dir")
     sub.add_parser("status")
+    au = sub.add_parser("auto")
+    au.add_argument("--demo", action="store_true", help="synthetic league, no network")
+    au.add_argument("--offline", action="store_true", help="use the files already downloaded")
+    au.add_argument("--no-telegram", action="store_true")
+    au.add_argument("--date", help="pretend today is YYYY-MM-DD (tests, replays)")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
     print(DISCLAIMER, "\n")
-    {"demo": cmd_demo, "backtest": cmd_backtest, "today": cmd_today, "status": cmd_status}[args.cmd](args, cfg)
+    {"demo": cmd_demo, "backtest": cmd_backtest, "today": cmd_today, "status": cmd_status,
+     "auto": cmd_auto}[args.cmd](args, cfg)
